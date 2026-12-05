@@ -217,7 +217,7 @@ class _VoiceOrbPainter extends CustomPainter {
     // 3. Harmonic waveform ring when activeListening or speaking
     if (phase == VoiceAssistantPhase.activeListening ||
         phase == VoiceAssistantPhase.speaking) {
-      final waveCount = 2;
+      const waveCount = 2;
       for (var w = 0; w < waveCount; w++) {
         final path = Path();
         final phaseShift = angle + (w * math.pi * 0.7);

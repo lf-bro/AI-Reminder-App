@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -28,7 +31,8 @@ final voicePipelineProvider =
 
 /// Finite State Machine orchestrating the zero-touch hands-free pipeline:
 /// Passive Wake Loop -> Wake Trigger (Chime) -> Active STT -> AI Intent Engine ->
-/// SQLite/Web Storage + Exact Local Notification -> TTS Confirmation -> Passive Loop.
+/// SQLite/Web Storage + Exact Local Notification -> TTS Confirmation -> Passive Loop,
+/// plus automatic voice narration when scheduled reminders become due.
 class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   VoicePipelineController(this._ref) : super(VoicePipelineState.initial()) {
     _chimePlayer = ChimePlayer();
@@ -38,6 +42,8 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     unawaited(_bootstrap());
   }
 
+  static const String _announcedPrefsKey = 'nova_announced_reminders_v1';
+
   final Ref _ref;
   late final ChimePlayer _chimePlayer;
   late final SpeechToText _speech;
@@ -46,16 +52,29 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   bool _speechInitialized = false;
   bool _ttsInitialized = false;
   bool _disposed = false;
+  bool _isCancellingSpeech = false;
+  bool _isNarratingDueReminder = false;
   int _sessionEpoch = 0;
   String _activeCapturedText = '';
+
   Timer? _restartTimer;
   Timer? _activeSilenceTimer;
+  Timer? _dueExactTimer;
+  Timer? _duePollTimer;
+  StreamSubscription<String>? _notificationTapSub;
+
+  final Set<String> _announcedKeys = <String>{};
+  final Queue<ReminderItem> _pendingDueQueue = Queue<ReminderItem>();
 
   bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   AppSettings get _settings =>
       _ref.read(settingsProvider).valueOrNull ?? AppSettings.defaults();
+
+  double get _effectiveTtsRate => kIsWeb
+      ? (_settings.ttsSpeechRate * 2.0).clamp(0.7, 1.8)
+      : _settings.ttsSpeechRate;
 
   void _bindListeners() {
     _ref.listen<AsyncValue<AppSettings>>(settingsProvider, (prev, next) {
@@ -67,7 +86,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
       if (prevSettings != null &&
           prevSettings.ttsSpeechRate != nextSettings.ttsSpeechRate) {
-        unawaited(_tts.setSpeechRate(nextSettings.ttsSpeechRate));
+        unawaited(_tts.setSpeechRate(_effectiveTtsRate));
       }
 
       if (prevSettings != null &&
@@ -78,6 +97,26 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
         } else {
           unawaited(pauseHandsFreeMode());
         }
+      }
+    });
+
+    _ref.listen<AsyncValue<List<ReminderItem>>>(remindersProvider, (
+      _,
+      next,
+    ) {
+      final items = next.valueOrNull;
+      if (items != null) {
+        _scheduleNextDueTimer(items);
+        unawaited(_checkDueReminders(items));
+      }
+    });
+
+    _notificationTapSub =
+        NotificationService.instance.onNotificationTap.listen((reminderId) {
+      final items = _ref.read(remindersProvider).valueOrNull ?? const [];
+      final match = items.where((r) => r.id == reminderId).firstOrNull;
+      if (match != null) {
+        unawaited(narrateReminderNow(match));
       }
     });
 
@@ -102,16 +141,39 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
   Future<void> _bootstrap() async {
     _updateEngineLabel(_settings);
+    await _loadAnnouncedKeys();
     await _initTts();
 
+    _duePollTimer = Timer.periodic(
+      const Duration(seconds: 4),
+      (_) {
+        final items = _ref.read(remindersProvider).valueOrNull;
+        if (items != null) {
+          unawaited(_checkDueReminders(items));
+        }
+      },
+    );
+
+    final initialItems = _ref.read(remindersProvider).valueOrNull;
+    if (initialItems != null) {
+      _scheduleNextDueTimer(initialItems);
+      unawaited(_checkDueReminders(initialItems));
+    }
+
     if (kIsWeb) {
-      // Browsers require a user click before activating microphone capture.
       if (_disposed) return;
       state = state.copyWith(
         micPermissionGranted: true,
         foregroundServiceRunning: false,
-        statusMessage: 'Tap orb to speak or start browser listening',
       );
+      if (_settings.alwaysOnWakeEnabled) {
+        await startHandsFreeMode();
+      } else {
+        state = state.copyWith(
+          phase: VoiceAssistantPhase.idle,
+          statusMessage: 'Hands-free paused · Tap orb to speak',
+        );
+      }
       return;
     }
 
@@ -124,8 +186,31 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       foregroundServiceRunning: fgRunning,
     );
 
-    if (micStatus.isGranted && _settings.alwaysOnWakeEnabled) {
+    if (_settings.alwaysOnWakeEnabled) {
       await startHandsFreeMode();
+    }
+  }
+
+  Future<void> _loadAnnouncedKeys() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_announcedPrefsKey) ?? const [];
+      _announcedKeys.addAll(saved);
+    } catch (_) {
+      // Non-fatal
+    }
+  }
+
+  Future<void> _persistAnnouncedKey(String key) async {
+    _announcedKeys.add(key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = _announcedKeys.toList();
+      final trimmed =
+          list.length > 200 ? list.sublist(list.length - 200) : list;
+      await prefs.setStringList(_announcedPrefsKey, trimmed);
+    } catch (_) {
+      // Non-fatal
     }
   }
 
@@ -133,7 +218,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     if (_ttsInitialized) return;
     try {
       await _tts.setLanguage('en-US');
-      await _tts.setSpeechRate(_settings.ttsSpeechRate);
+      await _tts.setSpeechRate(_effectiveTtsRate);
       await _tts.setVolume(1.0);
       await _tts.setPitch(1.0);
       await _tts.awaitSpeakCompletion(true);
@@ -141,6 +226,210 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     } catch (e) {
       debugPrint('TTS initialization warning: $e');
     }
+  }
+
+  /// Speaks [text] with timeout protection so Web SpeechSynthesis errors
+  /// cannot leave `await _tts.speak(...)` hanging.
+  Future<void> _speakSafely(String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    await _initTts();
+    try {
+      if (kIsWeb) {
+        await _tts.setLanguage('en-US');
+      }
+      await _tts.setSpeechRate(_effectiveTtsRate);
+      final maxSeconds = math.max(8, (trimmed.length / 7).ceil() + 5);
+      await _tts
+          .speak(trimmed)
+          .timeout(Duration(seconds: maxSeconds), onTimeout: () async {
+        await _tts.stop();
+        return 0;
+      });
+    } catch (e) {
+      debugPrint('TTS speak error: $e');
+      try {
+        await _tts.stop();
+      } catch (_) {}
+    }
+  }
+
+  String _occurrenceKey(ReminderItem item) {
+    final ms = item.reminderAt?.millisecondsSinceEpoch ?? 0;
+    return '${item.id}_$ms';
+  }
+
+  void _scheduleNextDueTimer(List<ReminderItem> items) {
+    _dueExactTimer?.cancel();
+    final now = DateTime.now();
+    ReminderItem? nextItem;
+
+    for (final item in items) {
+      if (item.isCompleted || item.reminderAt == null) continue;
+      if (_announcedKeys.contains(_occurrenceKey(item))) continue;
+      final due = item.reminderAt!;
+      if (due.isAfter(now)) {
+        if (nextItem == null || due.isBefore(nextItem.reminderAt!)) {
+          nextItem = item;
+        }
+      }
+    }
+
+    if (nextItem == null) return;
+    final delay = nextItem.reminderAt!.difference(now);
+    // Avoid huge 32-bit timer overflow; poll timer handles multi-day waits.
+    if (delay > const Duration(hours: 12)) return;
+
+    final target = nextItem;
+    _dueExactTimer = Timer(delay + const Duration(milliseconds: 250), () {
+      if (_disposed) return;
+      final latest = _ref.read(remindersProvider).valueOrNull ?? [target];
+      unawaited(_checkDueReminders(latest));
+    });
+  }
+
+  Future<void> _checkDueReminders(List<ReminderItem> items) async {
+    if (_disposed) return;
+    final now = DateTime.now();
+
+    for (final item in items) {
+      if (item.isCompleted || item.reminderAt == null) continue;
+      final due = item.reminderAt!;
+      final key = _occurrenceKey(item);
+      if (_announcedKeys.contains(key)) continue;
+
+      if (!due.isAfter(now)) {
+        final age = now.difference(due);
+        // Narrate if it just became due (or became due within the last 30 mins).
+        // Older stale reminders are marked announced so startup never spams.
+        if (age <= const Duration(minutes: 30)) {
+          await _persistAnnouncedKey(key);
+          _pendingDueQueue.add(item);
+        } else {
+          await _persistAnnouncedKey(key);
+        }
+      }
+    }
+
+    if (!_isNarratingDueReminder && _pendingDueQueue.isNotEmpty) {
+      unawaited(_drainDueNarrationQueue());
+    }
+  }
+
+  Future<void> _drainDueNarrationQueue() async {
+    if (_disposed || _isNarratingDueReminder) return;
+    // Wait briefly if user is mid-command so we don't interrupt active speech.
+    if (state.phase == VoiceAssistantPhase.activeListening ||
+        state.phase == VoiceAssistantPhase.thinking) {
+      return;
+    }
+
+    _isNarratingDueReminder = true;
+    try {
+      while (_pendingDueQueue.isNotEmpty && !_disposed) {
+        final dueItem = _pendingDueQueue.removeFirst();
+        await _narrateSingleReminder(dueItem);
+      }
+    } finally {
+      _isNarratingDueReminder = false;
+      if (!_disposed) {
+        final items = _ref.read(remindersProvider).valueOrNull;
+        if (items != null) _scheduleNextDueTimer(items);
+        await _resumePostAction();
+      }
+    }
+  }
+
+  /// Immediately narrates [item] aloud using TTS (used both when due and
+  /// when tapping the speaker button on a reminder card or notification).
+  Future<void> narrateReminderNow(ReminderItem item) async {
+    if (_disposed) return;
+    _pendingDueQueue.add(item);
+    if (!_isNarratingDueReminder) {
+      await _drainDueNarrationQueue();
+    }
+  }
+
+  Future<void> _narrateSingleReminder(ReminderItem item) async {
+    final epoch = ++_sessionEpoch;
+    _restartTimer?.cancel();
+    _activeSilenceTimer?.cancel();
+    await _safeCancelSpeech();
+    if (_disposed || epoch != _sessionEpoch) return;
+
+    final narrationText = _buildReminderNarrationText(item);
+
+    state = state.copyWith(
+      phase: VoiceAssistantPhase.speaking,
+      activeDueReminder: item,
+      liveTranscript: item.title,
+      statusMessage: 'Reminder due: ${item.title}',
+      clearErrorMessage: true,
+    );
+
+    if (_isAndroid && _settings.foregroundServiceEnabled) {
+      unawaited(
+        ForegroundVoiceService.instance.updateStatus(
+          title: 'Reminder: ${item.title}',
+          text: item.noteBody,
+        ),
+      );
+    }
+
+    await _chimePlayer.playWakeChime();
+    await _speakSafely(narrationText);
+
+    if (_disposed) return;
+
+    // Advance recurring reminders to their next scheduled occurrence.
+    if (item.recurrence != RecurrenceRule.none && item.reminderAt != null) {
+      final nextTime = _advanceRecurrence(
+        item.reminderAt!,
+        item.recurrence,
+        DateTime.now(),
+      );
+      await _ref.read(remindersProvider.notifier).restoreItem(
+            item.copyWith(reminderAt: nextTime),
+          );
+    }
+
+    state = state.copyWith(clearActiveDueReminder: true);
+  }
+
+  String _buildReminderNarrationText(ReminderItem item) {
+    final title = item.title.trim();
+    final body = item.noteBody.trim();
+    if (body.isEmpty || body.toLowerCase() == title.toLowerCase()) {
+      return 'Reminder: $title.';
+    }
+    return 'Reminder: $title. $body';
+  }
+
+  DateTime _advanceRecurrence(
+    DateTime current,
+    RecurrenceRule recurrence,
+    DateTime now,
+  ) {
+    var next = current;
+    var guard = 0;
+    while (!next.isAfter(now) && guard < 400) {
+      guard++;
+      next = switch (recurrence) {
+        RecurrenceRule.daily => next.add(const Duration(days: 1)),
+        RecurrenceRule.weekly => next.add(const Duration(days: 7)),
+        RecurrenceRule.monthly => DateTime(
+            next.year,
+            next.month + 1,
+            next.day,
+            next.hour,
+            next.minute,
+            next.second,
+          ),
+        RecurrenceRule.none => next,
+      };
+    }
+    return next;
   }
 
   Future<bool> ensurePermissions() async {
@@ -178,7 +467,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
           phase: VoiceAssistantPhase.error,
           statusMessage: 'Speech recognizer unavailable on this device',
           errorMessage: kIsWeb
-              ? 'Web Speech API is unavailable or microphone access was blocked in this browser. Use "Type Command" instead.'
+              ? 'Web Speech API is unavailable in this browser. Try Microsoft Edge or Chrome, or use "Type Command".'
               : 'Speech recognition could not be initialized. Check Google Speech Services / Siri dictation.',
         );
       }
@@ -191,6 +480,28 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       );
       return false;
     }
+  }
+
+  Future<void> _safeCancelSpeech() async {
+    if (!_speechInitialized) return;
+    _isCancellingSpeech = true;
+    try {
+      await _speech.cancel();
+      if (kIsWeb) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
+    } finally {
+      _isCancellingSpeech = false;
+    }
+  }
+
+  /// Called when the user clicks anywhere in the browser if Web blocked
+  /// microphone auto-start before a user gesture.
+  Future<void> onBrowserUserGesture() async {
+    if (_disposed || !state.needsUserGesture) return;
+    if (!_settings.alwaysOnWakeEnabled) return;
+    state = state.copyWith(needsUserGesture: false);
+    await startHandsFreeMode();
   }
 
   /// Starts continuous passive wake-word listening + Android foreground service.
@@ -214,13 +525,14 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     _sessionEpoch++;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    await _speech.cancel();
+    await _safeCancelSpeech();
     await ForegroundVoiceService.instance.stop();
     if (_disposed) return;
 
     state = state.copyWith(
       phase: VoiceAssistantPhase.idle,
       soundLevel: 0.0,
+      needsUserGesture: false,
       foregroundServiceRunning: false,
       statusMessage: 'Hands-free paused · Tap orb to speak',
       clearErrorMessage: true,
@@ -248,6 +560,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     if (!await ensurePermissions()) return;
     if (!await _ensureSpeechInitialized()) return;
 
+    state = state.copyWith(needsUserGesture: false);
     await _enterWakeTriggeredThenActive(trailingCommand: '');
   }
 
@@ -259,9 +572,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     _sessionEpoch++;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    if (_speechInitialized) {
-      await _speech.cancel();
-    }
+    await _safeCancelSpeech();
 
     state = state.copyWith(
       liveTranscript: trimmed,
@@ -273,7 +584,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   Future<void> finishActiveListeningNow() async {
     if (state.phase != VoiceAssistantPhase.activeListening) return;
     _activeSilenceTimer?.cancel();
-    await _speech.stop();
+    if (_speechInitialized) {
+      await _speech.stop();
+    }
     final captured = _activeCapturedText.trim();
     if (captured.isNotEmpty) {
       await _processTranscript(captured);
@@ -283,29 +596,24 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   }
 
   Future<void> testTtsVoice() async {
-    await _initTts();
     final previousPhase = state.phase;
     _sessionEpoch++;
-    if (_speechInitialized) {
-      await _speech.cancel();
-    }
+    await _safeCancelSpeech();
     state = state.copyWith(
       phase: VoiceAssistantPhase.speaking,
       statusMessage: 'Testing voice confirmation...',
     );
-    await _tts.setSpeechRate(_settings.ttsSpeechRate);
-    await _tts.speak(
-      'Hi! I am Nova, ready to capture your notes and reminders hands-free.',
+    await _speakSafely(
+      'Hi! I am Nova, ready to capture and narrate your reminders hands-free.',
     );
     if (_disposed) return;
-    if (!kIsWeb &&
-        (previousPhase == VoiceAssistantPhase.passiveListening ||
-            _settings.alwaysOnWakeEnabled)) {
+    if (previousPhase == VoiceAssistantPhase.passiveListening ||
+        _settings.alwaysOnWakeEnabled) {
       await _startPassiveLoop();
     } else {
       state = state.copyWith(
         phase: VoiceAssistantPhase.idle,
-        statusMessage: 'Tap orb or use Type Command',
+        statusMessage: 'Tap orb to speak',
       );
     }
   }
@@ -324,7 +632,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     final epoch = ++_sessionEpoch;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    await _speech.cancel();
+    await _safeCancelSpeech();
 
     if (_disposed || epoch != _sessionEpoch) return;
 
@@ -332,6 +640,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     state = state.copyWith(
       phase: VoiceAssistantPhase.passiveListening,
       soundLevel: 0.0,
+      needsUserGesture: false,
       statusMessage: 'Listening for "$wakeLabel"...',
       clearErrorMessage: true,
     );
@@ -359,7 +668,16 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       );
     } catch (e) {
       debugPrint('Passive listen start error: $e');
-      _schedulePassiveRestart(epoch, delayMs: 900);
+      if (kIsWeb) {
+        state = state.copyWith(
+          phase: VoiceAssistantPhase.idle,
+          needsUserGesture: true,
+          statusMessage:
+              'Click anywhere once to allow mic & start listening for "$wakeLabel"',
+        );
+      } else {
+        _schedulePassiveRestart(epoch, delayMs: 900);
+      }
     }
   }
 
@@ -390,7 +708,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   Future<void> _handleDirectWakeWithCommand(String command) async {
     _sessionEpoch++;
     _restartTimer?.cancel();
-    await _speech.cancel();
+    await _safeCancelSpeech();
     if (_disposed) return;
 
     state = state.copyWith(
@@ -408,7 +726,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     final epoch = ++_sessionEpoch;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    await _speech.cancel();
+    await _safeCancelSpeech();
     if (_disposed || epoch != _sessionEpoch) return;
 
     _activeCapturedText = trailingCommand;
@@ -446,12 +764,15 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     }
 
     _activeSilenceTimer?.cancel();
-    _activeSilenceTimer = Timer(const Duration(seconds: 12), () {
-      if (_disposed || epoch != _sessionEpoch) return;
-      if (state.phase == VoiceAssistantPhase.activeListening) {
-        unawaited(finishActiveListeningNow());
-      }
-    });
+    _activeSilenceTimer = Timer(
+      Duration(seconds: _activeCapturedText.isNotEmpty ? 4 : 10),
+      () {
+        if (_disposed || epoch != _sessionEpoch) return;
+        if (state.phase == VoiceAssistantPhase.activeListening) {
+          unawaited(finishActiveListeningNow());
+        }
+      },
+    );
 
     try {
       await _speech.listen(
@@ -494,7 +815,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     state = state.copyWith(liveTranscript: captured);
 
     _activeSilenceTimer?.cancel();
-    _activeSilenceTimer = Timer(const Duration(milliseconds: 2400), () {
+    _activeSilenceTimer = Timer(const Duration(milliseconds: 2200), () {
       if (_disposed || epoch != _sessionEpoch) return;
       if (state.phase == VoiceAssistantPhase.activeListening) {
         unawaited(finishActiveListeningNow());
@@ -511,9 +832,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     final epoch = ++_sessionEpoch;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    if (_speechInitialized) {
-      await _speech.cancel();
-    }
+    await _safeCancelSpeech();
     if (_disposed || epoch != _sessionEpoch) return;
 
     final engine = _ref.read(activeAIEngineProvider);
@@ -543,10 +862,18 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       switch (result.intent) {
         case AIIntentType.createNoteWithReminder:
         case AIIntentType.createNoteOnly:
-          await _ref.read(remindersProvider.notifier).createFromIntent(
-                result: result,
-                rawTranscript: transcript,
-              );
+          final created =
+              await _ref.read(remindersProvider.notifier).createFromIntent(
+                    result: result,
+                    rawTranscript: transcript,
+                  );
+          // If the parsed due time is already within the past 2s (e.g. "now"),
+          // mark it announced so it doesn't immediately double-speak right after
+          // the confirmation sentence.
+          if (created.reminderAt != null &&
+              !created.reminderAt!.isAfter(DateTime.now())) {
+            await _persistAnnouncedKey(_occurrenceKey(created));
+          }
           break;
         case AIIntentType.queryReminders:
           spokenText = _buildQuerySpeechResponse(result, activeReminders);
@@ -575,12 +902,14 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
         statusMessage: spokenText,
       );
 
-      await _initTts();
-      await _tts.setSpeechRate(_settings.ttsSpeechRate);
-      await _tts.speak(spokenText);
+      await _speakSafely(spokenText);
 
       if (_disposed || epoch != _sessionEpoch) return;
-      await _resumePostAction();
+      if (_pendingDueQueue.isNotEmpty) {
+        await _drainDueNarrationQueue();
+      } else {
+        await _resumePostAction();
+      }
     } on AIEngineException catch (e) {
       if (_disposed || epoch != _sessionEpoch) return;
       state = state.copyWith(
@@ -588,10 +917,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
         statusMessage: 'AI engine error',
         errorMessage: e.message,
       );
-      await _initTts();
-      await _tts.speak(e.message);
+      await _speakSafely(e.message);
       if (_disposed || epoch != _sessionEpoch) return;
-      if (!kIsWeb && _settings.alwaysOnWakeEnabled) {
+      if (_settings.alwaysOnWakeEnabled) {
         await Future<void>.delayed(const Duration(seconds: 2));
         if (_disposed || epoch != _sessionEpoch) return;
         await _startPassiveLoop();
@@ -623,7 +951,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
   Future<void> _resumePostAction() async {
     if (_disposed) return;
-    if (!kIsWeb && _settings.alwaysOnWakeEnabled && state.micPermissionGranted) {
+    if (_settings.alwaysOnWakeEnabled && state.micPermissionGranted) {
       await _startPassiveLoop();
     } else {
       state = state.copyWith(
@@ -641,9 +969,11 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   }
 
   void _handleSpeechStatus(String status) {
-    if (_disposed) return;
+    if (_disposed || _isCancellingSpeech) return;
     final currentEpoch = _sessionEpoch;
-    if (status == 'done' || status == 'notListening') {
+    if (status == 'done' ||
+        status == 'notListening' ||
+        status == 'doneNoResult') {
       if (state.phase == VoiceAssistantPhase.passiveListening) {
         _schedulePassiveRestart(currentEpoch, delayMs: 350);
       } else if (state.phase == VoiceAssistantPhase.activeListening) {
@@ -658,9 +988,29 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   }
 
   void _handleSpeechError(SpeechRecognitionError error) {
-    if (_disposed) return;
+    if (_disposed || _isCancellingSpeech) return;
     final currentEpoch = _sessionEpoch;
-    debugPrint('STT error (${error.errorMsg}, permanent=${error.permanent})');
+    final msg = error.errorMsg.toLowerCase();
+    debugPrint('STT error ($msg, permanent=${error.permanent})');
+
+    if (msg.contains('not-allowed') ||
+        msg.contains('service-not-allowed') ||
+        msg.contains('audio-capture') ||
+        msg.contains('not supported')) {
+      _restartTimer?.cancel();
+      final wakeLabel = _formatWakePhrase(_settings.wakePhrase);
+      state = state.copyWith(
+        phase: VoiceAssistantPhase.idle,
+        needsUserGesture: kIsWeb,
+        statusMessage: kIsWeb
+            ? 'Click anywhere once & allow mic to listen for "$wakeLabel"'
+            : 'Microphone unavailable ($msg)',
+        errorMessage: kIsWeb
+            ? 'Browser blocked automatic microphone start. Click anywhere on this page and allow microphone access for "$wakeLabel" hands-free mode.'
+            : 'Speech recognizer error: ${error.errorMsg}',
+      );
+      return;
+    }
 
     if (state.phase == VoiceAssistantPhase.passiveListening) {
       final delay = error.permanent ? 1200 : 400;
@@ -701,6 +1051,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     _disposed = true;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
+    _dueExactTimer?.cancel();
+    _duePollTimer?.cancel();
+    _notificationTapSub?.cancel();
     ForegroundVoiceService.instance.removeDataCallback(
       _onForegroundServiceEvent,
     );

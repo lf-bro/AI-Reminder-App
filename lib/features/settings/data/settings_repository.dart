@@ -12,6 +12,7 @@ class SettingsRepository {
 
   static const String _kEngineMode = 'settings_engine_mode';
   static const String _kGeminiModel = 'settings_gemini_model';
+  static const String _kModelMigrated35 = 'settings_model_migrated_35_flash_lite';
   static const String _kWakePhrase = 'settings_wake_phrase';
   static const String _kAlwaysOnWake = 'settings_always_on_wake';
   static const String _kForegroundService = 'settings_foreground_service';
@@ -24,10 +25,21 @@ class SettingsRepository {
     final prefs = await SharedPreferences.getInstance();
     final apiKey = await _secureStorage.getGeminiApiKey();
 
+    var geminiModel =
+        prefs.getString(_kGeminiModel) ?? AppConstants.defaultGeminiModel;
+    final migrated = prefs.getBool(_kModelMigrated35) ?? false;
+    if (!migrated) {
+      if (geminiModel == 'gemini-2.5-flash' ||
+          geminiModel == 'gemini-2.0-flash') {
+        geminiModel = AppConstants.defaultGeminiModel;
+        await prefs.setString(_kGeminiModel, geminiModel);
+      }
+      await prefs.setBool(_kModelMigrated35, true);
+    }
+
     return AppSettings(
       engineMode: AIEngineMode.fromStorage(prefs.getString(_kEngineMode)),
-      geminiModel:
-          prefs.getString(_kGeminiModel) ?? AppConstants.defaultGeminiModel,
+      geminiModel: geminiModel,
       hasGeminiApiKey: apiKey != null && apiKey.isNotEmpty,
       wakePhrase:
           prefs.getString(_kWakePhrase) ?? AppConstants.defaultWakePhrase,

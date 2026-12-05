@@ -1,4 +1,5 @@
 import '../../reminders/domain/ai_intent_result.dart';
+import '../../reminders/domain/reminder_item.dart';
 
 /// Finite state machine phases for the hands-free voice pipeline.
 enum VoiceAssistantPhase {
@@ -20,6 +21,8 @@ class VoicePipelineState {
     required this.micPermissionGranted,
     required this.foregroundServiceRunning,
     required this.activeEngineLabel,
+    this.needsUserGesture = false,
+    this.activeDueReminder,
     this.lastIntentResult,
     this.errorMessage,
   });
@@ -28,7 +31,7 @@ class VoicePipelineState {
         phase: VoiceAssistantPhase.idle,
         liveTranscript: '',
         soundLevel: 0.0,
-        statusMessage: 'Tap orb or enable hands-free listening',
+        statusMessage: 'Starting hands-free wake listener...',
         micPermissionGranted: false,
         foregroundServiceRunning: false,
         activeEngineLabel: 'Gemini',
@@ -41,6 +44,8 @@ class VoicePipelineState {
   final bool micPermissionGranted;
   final bool foregroundServiceRunning;
   final String activeEngineLabel;
+  final bool needsUserGesture;
+  final ReminderItem? activeDueReminder;
   final AIIntentResult? lastIntentResult;
   final String? errorMessage;
 
@@ -61,6 +66,9 @@ class VoicePipelineState {
     bool? micPermissionGranted,
     bool? foregroundServiceRunning,
     String? activeEngineLabel,
+    bool? needsUserGesture,
+    ReminderItem? activeDueReminder,
+    bool clearActiveDueReminder = false,
     AIIntentResult? lastIntentResult,
     bool clearLastIntentResult = false,
     String? errorMessage,
@@ -75,6 +83,10 @@ class VoicePipelineState {
       foregroundServiceRunning:
           foregroundServiceRunning ?? this.foregroundServiceRunning,
       activeEngineLabel: activeEngineLabel ?? this.activeEngineLabel,
+      needsUserGesture: needsUserGesture ?? this.needsUserGesture,
+      activeDueReminder: clearActiveDueReminder
+          ? null
+          : (activeDueReminder ?? this.activeDueReminder),
       lastIntentResult: clearLastIntentResult
           ? null
           : (lastIntentResult ?? this.lastIntentResult),

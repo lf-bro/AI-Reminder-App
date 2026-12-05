@@ -50,7 +50,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   void dispose() {
-    _downloadSub?.cancel();
+    unawaited(_downloadSub?.cancel());
     _apiKeyController.dispose();
     _wakePhraseController.dispose();
     _downloadUrlController.dispose();
@@ -69,7 +69,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
         children: [
-          _SectionLabel(title: 'ACTIVE AI ENGINE'),
+          const _SectionLabel(title: 'ACTIVE AI ENGINE'),
           const SizedBox(height: 10),
           _GlassCard(
             child: Column(
@@ -122,7 +122,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 22),
 
           // Cloud Gemini Configuration
-          _SectionLabel(title: 'CLOUD · GEMINI API'),
+          const _SectionLabel(title: 'CLOUD · GEMINI API'),
           const SizedBox(height: 10),
           _GlassCard(
             child: Column(
@@ -236,13 +236,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           const SizedBox(height: 22),
 
           // On-Device Gemma 4 E2B Model Manager
-          _SectionLabel(title: 'ON-DEVICE · GEMMA 4 E2B (LITERT-LM)'),
+          const _SectionLabel(title: 'ON-DEVICE · GEMMA 4 E2B (LITERT-LM)'),
           const SizedBox(height: 10),
           _buildGemmaManagerCard(context, settings, notifier),
           const SizedBox(height: 22),
 
           // Hands-Free Voice & TTS Controls
-          _SectionLabel(title: 'HANDS-FREE & VOICE CONTROLS'),
+          const _SectionLabel(title: 'HANDS-FREE & VOICE CONTROLS'),
           const SizedBox(height: 10),
           _GlassCard(
             child: Column(
@@ -696,7 +696,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       return;
     }
 
-    _downloadSub?.cancel();
+    await _downloadSub?.cancel();
+    if (!mounted) return;
     _downloadSub = ref
         .read(gemmaModelManagerProvider)
         .downloadModel(url: uri)

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -9,7 +11,7 @@ import '../../features/reminders/domain/reminder_item.dart';
 import '../constants/app_constants.dart';
 
 /// Schedules exact local reminder notifications across Android & iOS.
-/// On Web, scheduling is a safe no-op since browsers lack native OS alarms.
+/// On Web, scheduling is handled via in-app due timers and voice narration.
 class NotificationService {
   NotificationService._();
 
@@ -17,6 +19,10 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+  final StreamController<String> _notificationTapController =
+      StreamController<String>.broadcast();
+
+  Stream<String> get onNotificationTap => _notificationTapController.stream;
 
   bool _initialized = false;
   String _localTimeZoneName = 'UTC';
@@ -59,7 +65,15 @@ class NotificationService {
       iOS: darwinInit,
     );
 
-    await _plugin.initialize(initSettings);
+    await _plugin.initialize(
+      initSettings,
+      onDidReceiveNotificationResponse: (response) {
+        final payload = response.payload;
+        if (payload != null && payload.isNotEmpty) {
+          _notificationTapController.add(payload);
+        }
+      },
+    );
 
     if (_isAndroid) {
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<

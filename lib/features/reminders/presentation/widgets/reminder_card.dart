@@ -14,11 +14,13 @@ class ReminderCard extends StatelessWidget {
     required this.item,
     required this.onToggleComplete,
     required this.onDelete,
+    this.onSpeak,
   });
 
   final ReminderItem item;
   final VoidCallback onToggleComplete;
   final VoidCallback onDelete;
+  final VoidCallback? onSpeak;
 
   @override
   Widget build(BuildContext context) {
@@ -109,6 +111,23 @@ class ReminderCard extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 8),
+                            if (onSpeak != null)
+                              IconButton(
+                                tooltip: 'Narrate reminder',
+                                onPressed: onSpeak,
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 28,
+                                  minHeight: 28,
+                                ),
+                                icon: const Icon(
+                                  Icons.volume_up_rounded,
+                                  size: 18,
+                                  color: AppTheme.electricCyan,
+                                ),
+                              ),
+                            const SizedBox(width: 4),
                             _PriorityPill(
                               priority: item.priority,
                               color: priorityColor,

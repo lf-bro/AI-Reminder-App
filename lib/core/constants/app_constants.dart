@@ -4,12 +4,12 @@ class AppConstants {
 
   static const String appName = 'Nova AI Reminder';
   static const String defaultWakePhrase = 'hey nova';
-  static const String defaultGeminiModel = 'gemini-2.5-flash';
+  static const String defaultGeminiModel = 'gemini-3.5-flash-lite';
 
   static const List<String> availableGeminiModels = <String>[
+    'gemini-3.5-flash-lite',
     'gemini-2.5-flash',
     'gemini-2.5-pro',
-    'gemini-2.0-flash',
   ];
 
   // MethodChannel & EventChannel identifiers for LiteRT-LM Gemma 4 E2B bridge

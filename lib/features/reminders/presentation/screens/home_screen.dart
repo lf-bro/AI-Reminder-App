@@ -34,7 +34,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final pipelineCtrl = ref.read(voicePipelineProvider.notifier);
     final remindersAsync = ref.watch(remindersProvider);
 
-    return Scaffold(
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) {
+        if (pipelineState.needsUserGesture) {
+          pipelineCtrl.onBrowserUserGesture();
+        }
+      },
+      child: Scaffold(
       body: Stack(
         children: [
           // Ambient Midnight Obsidian background gradients
@@ -53,6 +60,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           pipelineState: pipelineState,
                           onOpenSettings: () => _openSettings(context),
                           onToggleHandsFree: () async {
+                            if (settings.alwaysOnWakeEnabled &&
+                                pipelineState.phase ==
+                                    VoiceAssistantPhase.idle) {
+                              await pipelineCtrl.startHandsFreeMode();
+                              return;
+                            }
                             final next = !settings.alwaysOnWakeEnabled;
                             await ref
                                 .read(settingsProvider.notifier)
@@ -103,6 +116,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           ],
                         ),
                         const SizedBox(height: 18),
+                        if (pipelineState.activeDueReminder != null) ...[
+                          _DueReminderAlertBanner(
+                            item: pipelineState.activeDueReminder!,
+                            onComplete: () {
+                              final due = pipelineState.activeDueReminder!;
+                              ref
+                                  .read(remindersProvider.notifier)
+                                  .toggleCompleted(due);
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         LiveTranscriptPill(
                           pipelineState: pipelineState,
                           wakePhrase: _titleCase(settings.wakePhrase),
@@ -140,6 +165,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 
@@ -236,6 +262,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 onToggleComplete: () =>
                     ref.read(remindersProvider.notifier).toggleCompleted(item),
                 onDelete: () => _deleteWithUndo(context, item),
+                onSpeak: () => ref
+                    .read(voicePipelineProvider.notifier)
+                    .narrateReminderNow(item),
               );
             },
           ),
@@ -641,6 +670,76 @@ class _ActionPillButton extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _DueReminderAlertBanner extends StatelessWidget {
+  const _DueReminderAlertBanner({
+    required this.item,
+    required this.onComplete,
+  });
+
+  final ReminderItem item;
+  final VoidCallback onComplete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppTheme.emerald.withValues(alpha: 0.20),
+            AppTheme.electricCyan.withValues(alpha: 0.14),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: AppTheme.emerald.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.notifications_active_rounded,
+            color: AppTheme.emerald,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'REMINDER DUE · SPEAKING',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: AppTheme.emerald,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.8,
+                      ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  item.title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: onComplete,
+            child: const Text(
+              'Done',
+              style: TextStyle(
+                color: AppTheme.electricCyan,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
