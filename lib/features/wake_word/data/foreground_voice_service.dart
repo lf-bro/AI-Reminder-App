@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -20,8 +19,6 @@ class _VoiceForegroundTaskHandler extends TaskHandler {
 
   @override
   void onRepeatEvent(DateTime timestamp) {
-    // Periodic heartbeat so the main isolate knows the foreground service
-    // keep-alive loop is healthy.
     FlutterForegroundTask.sendDataToMain({
       'event': 'heartbeat',
       'timestamp': timestamp.toIso8601String(),
@@ -59,8 +56,11 @@ class ForegroundVoiceService {
 
   bool _initialized = false;
 
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
   Future<void> initialize() async {
-    if (_initialized || !Platform.isAndroid) return;
+    if (_initialized || !_isAndroid) return;
 
     FlutterForegroundTask.initCommunicationPort();
     FlutterForegroundTask.init(
@@ -89,7 +89,7 @@ class ForegroundVoiceService {
   }
 
   Future<bool> start({required String wakePhrase}) async {
-    if (!Platform.isAndroid) return false;
+    if (!_isAndroid) return false;
     await initialize();
 
     final permission =
@@ -122,7 +122,7 @@ class ForegroundVoiceService {
     required String title,
     required String text,
   }) async {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     if (!await FlutterForegroundTask.isRunningService) return;
     await FlutterForegroundTask.updateService(
       notificationTitle: title,
@@ -131,24 +131,24 @@ class ForegroundVoiceService {
   }
 
   Future<void> stop() async {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     if (await FlutterForegroundTask.isRunningService) {
       await FlutterForegroundTask.stopService();
     }
   }
 
   Future<bool> isRunning() async {
-    if (!Platform.isAndroid) return false;
+    if (!_isAndroid) return false;
     return FlutterForegroundTask.isRunningService;
   }
 
   void addDataCallback(DataCallback callback) {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     FlutterForegroundTask.addTaskDataCallback(callback);
   }
 
   void removeDataCallback(DataCallback callback) {
-    if (!Platform.isAndroid) return;
+    if (!_isAndroid) return;
     FlutterForegroundTask.removeTaskDataCallback(callback);
   }
 }

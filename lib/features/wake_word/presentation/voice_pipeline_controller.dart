@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,7 +28,7 @@ final voicePipelineProvider =
 
 /// Finite State Machine orchestrating the zero-touch hands-free pipeline:
 /// Passive Wake Loop -> Wake Trigger (Chime) -> Active STT -> AI Intent Engine ->
-/// SQLite + Exact Local Notification -> TTS Confirmation -> Passive Wake Loop.
+/// SQLite/Web Storage + Exact Local Notification -> TTS Confirmation -> Passive Loop.
 class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   VoicePipelineController(this._ref) : super(VoicePipelineState.initial()) {
     _chimePlayer = ChimePlayer();
@@ -51,6 +50,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   String _activeCapturedText = '';
   Timer? _restartTimer;
   Timer? _activeSilenceTimer;
+
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   AppSettings get _settings =>
       _ref.read(settingsProvider).valueOrNull ?? AppSettings.defaults();
@@ -101,6 +103,18 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   Future<void> _bootstrap() async {
     _updateEngineLabel(_settings);
     await _initTts();
+
+    if (kIsWeb) {
+      // Browsers require a user click before activating microphone capture.
+      if (_disposed) return;
+      state = state.copyWith(
+        micPermissionGranted: true,
+        foregroundServiceRunning: false,
+        statusMessage: 'Tap orb to speak or start browser listening',
+      );
+      return;
+    }
+
     final micStatus = await Permission.microphone.status;
     final fgRunning = await ForegroundVoiceService.instance.isRunning();
     if (_disposed) return;
@@ -130,6 +144,11 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   }
 
   Future<bool> ensurePermissions() async {
+    if (kIsWeb) {
+      state = state.copyWith(micPermissionGranted: true);
+      return true;
+    }
+
     final micResult = await Permission.microphone.request();
     await NotificationService.instance.requestPermissions();
 
@@ -158,8 +177,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
         state = state.copyWith(
           phase: VoiceAssistantPhase.error,
           statusMessage: 'Speech recognizer unavailable on this device',
-          errorMessage:
-              'Speech recognition could not be initialized. Check Google Speech Services / Siri dictation.',
+          errorMessage: kIsWeb
+              ? 'Web Speech API is unavailable or microphone access was blocked in this browser. Use "Type Command" instead.'
+              : 'Speech recognition could not be initialized. Check Google Speech Services / Siri dictation.',
         );
       }
       return _speechInitialized;
@@ -179,7 +199,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     if (!await ensurePermissions()) return;
     if (!await _ensureSpeechInitialized()) return;
 
-    if (Platform.isAndroid && _settings.foregroundServiceEnabled) {
+    if (_isAndroid && _settings.foregroundServiceEnabled) {
       final started = await ForegroundVoiceService.instance.start(
         wakePhrase: _settings.wakePhrase,
       );
@@ -207,8 +227,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     );
   }
 
-  /// Toggles between active passive listening and idle when tapping the orb
-  /// or triggers active listening directly.
   Future<void> onVoiceOrbTapped() async {
     if (state.phase == VoiceAssistantPhase.activeListening) {
       await finishActiveListeningNow();
@@ -225,7 +243,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     await triggerManualCommand();
   }
 
-  /// Manually skips the wake word and jumps straight into active command capture.
   Future<void> triggerManualCommand() async {
     if (_disposed) return;
     if (!await ensurePermissions()) return;
@@ -242,7 +259,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     _sessionEpoch++;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    await _speech.cancel();
+    if (_speechInitialized) {
+      await _speech.cancel();
+    }
 
     state = state.copyWith(
       liveTranscript: trimmed,
@@ -267,7 +286,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     await _initTts();
     final previousPhase = state.phase;
     _sessionEpoch++;
-    await _speech.cancel();
+    if (_speechInitialized) {
+      await _speech.cancel();
+    }
     state = state.copyWith(
       phase: VoiceAssistantPhase.speaking,
       statusMessage: 'Testing voice confirmation...',
@@ -277,13 +298,14 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       'Hi! I am Nova, ready to capture your notes and reminders hands-free.',
     );
     if (_disposed) return;
-    if (previousPhase == VoiceAssistantPhase.passiveListening ||
-        _settings.alwaysOnWakeEnabled) {
+    if (!kIsWeb &&
+        (previousPhase == VoiceAssistantPhase.passiveListening ||
+            _settings.alwaysOnWakeEnabled)) {
       await _startPassiveLoop();
     } else {
       state = state.copyWith(
         phase: VoiceAssistantPhase.idle,
-        statusMessage: 'Tap orb or enable hands-free listening',
+        statusMessage: 'Tap orb or use Type Command',
       );
     }
   }
@@ -314,7 +336,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       clearErrorMessage: true,
     );
 
-    if (Platform.isAndroid && _settings.foregroundServiceEnabled) {
+    if (_isAndroid && _settings.foregroundServiceEnabled) {
       unawaited(
         ForegroundVoiceService.instance.updateStatus(
           title: 'Nova Hands-Free Active',
@@ -356,7 +378,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
     if (match.matched) {
       if (result.finalResult && match.trailingCommand.split(' ').length >= 3) {
-        // User spoke wake phrase + complete command in one continuous breath
         unawaited(_handleDirectWakeWithCommand(match.trailingCommand));
       } else {
         unawaited(
@@ -415,7 +436,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       statusMessage: 'Speak your note or reminder...',
     );
 
-    if (Platform.isAndroid && _settings.foregroundServiceEnabled) {
+    if (_isAndroid && _settings.foregroundServiceEnabled) {
       unawaited(
         ForegroundVoiceService.instance.updateStatus(
           title: 'Nova is listening',
@@ -424,7 +445,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       );
     }
 
-    // Safety silence timeout if user triggers wake word and says nothing
     _activeSilenceTimer?.cancel();
     _activeSilenceTimer = Timer(const Duration(seconds: 12), () {
       if (_disposed || epoch != _sessionEpoch) return;
@@ -461,7 +481,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     var captured = result.recognizedWords.trim();
     if (captured.isEmpty) return;
 
-    // Strip wake phrase prefix if the OS buffer kept it
     final match = WakeWordDetector.match(
       transcript: captured,
       wakePhrase: _settings.wakePhrase,
@@ -474,7 +493,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     _activeCapturedText = captured;
     state = state.copyWith(liveTranscript: captured);
 
-    // Reset silence timer whenever words arrive
     _activeSilenceTimer?.cancel();
     _activeSilenceTimer = Timer(const Duration(milliseconds: 2400), () {
       if (_disposed || epoch != _sessionEpoch) return;
@@ -493,7 +511,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     final epoch = ++_sessionEpoch;
     _restartTimer?.cancel();
     _activeSilenceTimer?.cancel();
-    await _speech.cancel();
+    if (_speechInitialized) {
+      await _speech.cancel();
+    }
     if (_disposed || epoch != _sessionEpoch) return;
 
     final engine = _ref.read(activeAIEngineProvider);
@@ -571,7 +591,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       await _initTts();
       await _tts.speak(e.message);
       if (_disposed || epoch != _sessionEpoch) return;
-      if (_settings.alwaysOnWakeEnabled) {
+      if (!kIsWeb && _settings.alwaysOnWakeEnabled) {
         await Future<void>.delayed(const Duration(seconds: 2));
         if (_disposed || epoch != _sessionEpoch) return;
         await _startPassiveLoop();
@@ -603,7 +623,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
   Future<void> _resumePostAction() async {
     if (_disposed) return;
-    if (_settings.alwaysOnWakeEnabled && state.micPermissionGranted) {
+    if (!kIsWeb && _settings.alwaysOnWakeEnabled && state.micPermissionGranted) {
       await _startPassiveLoop();
     } else {
       state = state.copyWith(
@@ -616,7 +636,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
   void _onSoundLevel(double level, int epoch) {
     if (_disposed || epoch != _sessionEpoch) return;
-    // Normalize typical [-2..10] or [-60..0] dB values smoothly into 0.0..1.0
     final normalized = ((level + 2.0) / 12.0).clamp(0.0, 1.0);
     state = state.copyWith(soundLevel: normalized);
   }
@@ -644,8 +663,6 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     debugPrint('STT error (${error.errorMsg}, permanent=${error.permanent})');
 
     if (state.phase == VoiceAssistantPhase.passiveListening) {
-      // Android SpeechRecognizer emits error_speech_timeout / error_no_match
-      // routinely during silent passive listening; restart seamlessly.
       final delay = error.permanent ? 1200 : 400;
       _schedulePassiveRestart(currentEpoch, delayMs: delay);
       return;
@@ -687,7 +704,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     ForegroundVoiceService.instance.removeDataCallback(
       _onForegroundServiceEvent,
     );
-    unawaited(_speech.cancel());
+    if (_speechInitialized) {
+      unawaited(_speech.cancel());
+    }
     unawaited(_tts.stop());
     unawaited(_chimePlayer.dispose());
     super.dispose();

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -11,6 +9,7 @@ import '../../features/reminders/domain/reminder_item.dart';
 import '../constants/app_constants.dart';
 
 /// Schedules exact local reminder notifications across Android & iOS.
+/// On Web, scheduling is a safe no-op since browsers lack native OS alarms.
 class NotificationService {
   NotificationService._();
 
@@ -24,10 +23,20 @@ class NotificationService {
 
   String get localTimeZoneName => _localTimeZoneName;
 
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _isIOS => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
   Future<void> initialize() async {
     if (_initialized) return;
 
     tz_data.initializeTimeZones();
+    if (kIsWeb) {
+      _localTimeZoneName = DateTime.now().timeZoneName;
+      _initialized = true;
+      return;
+    }
+
     try {
       final tzName = await FlutterTimezone.getLocalTimezone();
       tz.setLocalLocation(tz.getLocation(tzName));
@@ -52,7 +61,7 @@ class NotificationService {
 
     await _plugin.initialize(initSettings);
 
-    if (Platform.isAndroid) {
+    if (_isAndroid) {
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       await androidImpl?.createNotificationChannel(
@@ -73,7 +82,9 @@ class NotificationService {
   /// Requests notification and exact alarm permissions on Android 13+/iOS.
   Future<bool> requestPermissions() async {
     await initialize();
-    if (Platform.isAndroid) {
+    if (kIsWeb) return true;
+
+    if (_isAndroid) {
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
       final notifGranted =
@@ -81,7 +92,7 @@ class NotificationService {
       await androidImpl?.requestExactAlarmsPermission();
       return notifGranted;
     }
-    if (Platform.isIOS) {
+    if (_isIOS) {
       final iosImpl = _plugin.resolvePlatformSpecificImplementation<
           IOSFlutterLocalNotificationsPlugin>();
       return await iosImpl?.requestPermissions(
@@ -95,10 +106,10 @@ class NotificationService {
   }
 
   /// Schedules or updates a local notification for [item].
-  /// If [item.reminderAt] is null or in the past (for non-recurring items),
-  /// any previously scheduled notification for this item is cancelled.
   Future<void> scheduleReminder(ReminderItem item) async {
     await initialize();
+    if (kIsWeb) return;
+
     final targetTime = item.reminderAt;
     if (targetTime == null || item.isCompleted) {
       await cancelReminder(item.notificationId);
@@ -168,7 +179,6 @@ class NotificationService {
         payload: item.id,
       );
     } catch (e) {
-      // Fallback to inexact alarm if exact alarm permission was revoked by user.
       debugPrint('Exact alarm fallback to inexactAllowWhileIdle: $e');
       await _plugin.zonedSchedule(
         item.notificationId,
@@ -187,6 +197,7 @@ class NotificationService {
 
   Future<void> cancelReminder(int notificationId) async {
     await initialize();
+    if (kIsWeb) return;
     await _plugin.cancel(notificationId);
   }
 

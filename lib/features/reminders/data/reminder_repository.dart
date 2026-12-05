@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -6,8 +10,8 @@ import '../../../core/storage/app_database.dart';
 import '../domain/ai_intent_result.dart';
 import '../domain/reminder_item.dart';
 
-/// Persists reminders and notes in SQLite and synchronizes scheduled
-/// local notifications.
+/// Persists reminders and notes in SQLite on mobile, and uses a
+/// SharedPreferences-backed JSON store when running on Flutter Web.
 class ReminderRepository {
   ReminderRepository({
     AppDatabase? database,
@@ -15,11 +19,19 @@ class ReminderRepository {
   })  : _database = database ?? AppDatabase.instance,
         _notifications = notificationService ?? NotificationService.instance;
 
+  static const String _webStorageKey = 'nova_web_reminders_v1';
+
   final AppDatabase _database;
   final NotificationService _notifications;
   final Uuid _uuid = const Uuid();
 
   Future<List<ReminderItem>> fetchAll() async {
+    if (kIsWeb) {
+      final items = await _loadWebItems();
+      items.sort(_compareReminderOrder);
+      return items;
+    }
+
     final db = await _database.database;
     final rows = await db.query(
       AppDatabase.tableReminders,
@@ -34,7 +46,6 @@ class ReminderRepository {
   }) async {
     final now = DateTime.now();
     final id = _uuid.v4();
-    // Deterministic positive 31-bit notification ID
     final notificationId = id.hashCode & 0x7FFFFFFF;
 
     final tags = _deriveSmartTags(intentResult);
@@ -55,12 +66,18 @@ class ReminderRepository {
       updatedAt: now,
     );
 
-    final db = await _database.database;
-    await db.insert(
-      AppDatabase.tableReminders,
-      item.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    if (kIsWeb) {
+      final items = await _loadWebItems();
+      items.add(item);
+      await _saveWebItems(items);
+    } else {
+      final db = await _database.database;
+      await db.insert(
+        AppDatabase.tableReminders,
+        item.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
 
     await _notifications.scheduleReminder(item);
     return item;
@@ -68,12 +85,23 @@ class ReminderRepository {
 
   Future<ReminderItem> upsert(ReminderItem item) async {
     final updated = item.copyWith(updatedAt: DateTime.now());
-    final db = await _database.database;
-    await db.insert(
-      AppDatabase.tableReminders,
-      updated.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    if (kIsWeb) {
+      final items = await _loadWebItems();
+      final idx = items.indexWhere((e) => e.id == updated.id);
+      if (idx >= 0) {
+        items[idx] = updated;
+      } else {
+        items.add(updated);
+      }
+      await _saveWebItems(items);
+    } else {
+      final db = await _database.database;
+      await db.insert(
+        AppDatabase.tableReminders,
+        updated.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
     await _notifications.scheduleReminder(updated);
     return updated;
   }
@@ -84,13 +112,23 @@ class ReminderRepository {
       isCompleted: nextCompleted,
       updatedAt: DateTime.now(),
     );
-    final db = await _database.database;
-    await db.update(
-      AppDatabase.tableReminders,
-      updated.toMap(),
-      where: 'id = ?',
-      whereArgs: [updated.id],
-    );
+
+    if (kIsWeb) {
+      final items = await _loadWebItems();
+      final idx = items.indexWhere((e) => e.id == updated.id);
+      if (idx >= 0) {
+        items[idx] = updated;
+        await _saveWebItems(items);
+      }
+    } else {
+      final db = await _database.database;
+      await db.update(
+        AppDatabase.tableReminders,
+        updated.toMap(),
+        where: 'id = ?',
+        whereArgs: [updated.id],
+      );
+    }
 
     if (nextCompleted) {
       await _notifications.cancelReminder(updated.notificationId);
@@ -101,12 +139,18 @@ class ReminderRepository {
   }
 
   Future<void> delete(ReminderItem item) async {
-    final db = await _database.database;
-    await db.delete(
-      AppDatabase.tableReminders,
-      where: 'id = ?',
-      whereArgs: [item.id],
-    );
+    if (kIsWeb) {
+      final items = await _loadWebItems();
+      items.removeWhere((e) => e.id == item.id);
+      await _saveWebItems(items);
+    } else {
+      final db = await _database.database;
+      await db.delete(
+        AppDatabase.tableReminders,
+        where: 'id = ?',
+        whereArgs: [item.id],
+      );
+    }
     await _notifications.cancelReminder(item.notificationId);
   }
 
@@ -122,6 +166,41 @@ class ReminderRepository {
           item.noteBody.toLowerCase().contains(q) ||
           item.tags.any((t) => t.toLowerCase().contains(q));
     }).toList();
+  }
+
+  Future<List<ReminderItem>> _loadWebItems() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_webStorageKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      return decoded
+          .whereType<Map<String, dynamic>>()
+          .map((m) => ReminderItem.fromMap(m.cast<String, Object?>()))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _saveWebItems(List<ReminderItem> items) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(items.map((e) => e.toMap()).toList());
+    await prefs.setString(_webStorageKey, encoded);
+  }
+
+  int _compareReminderOrder(ReminderItem a, ReminderItem b) {
+    if (a.isCompleted != b.isCompleted) {
+      return a.isCompleted ? 1 : -1;
+    }
+    final aDue = a.reminderAt?.millisecondsSinceEpoch;
+    final bDue = b.reminderAt?.millisecondsSinceEpoch;
+    if (aDue != null && bDue != null && aDue != bDue) {
+      return aDue.compareTo(bDue);
+    }
+    if (aDue != null && bDue == null) return -1;
+    if (aDue == null && bDue != null) return 1;
+    return b.createdAt.compareTo(a.createdAt);
   }
 
   List<String> _deriveSmartTags(AIIntentResult result) {

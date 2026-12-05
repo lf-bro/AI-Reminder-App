@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -50,7 +51,7 @@ class ModelDownloadProgress {
 }
 
 /// Manages local `.litertlm` / `.task` model storage for Gemma 4 E2B inside
-/// the app's private documents directory.
+/// the app's private documents directory (Android/iOS only).
 class GemmaModelManager {
   Future<Directory> _modelsDirectory() async {
     final appDocs = await getApplicationDocumentsDirectory();
@@ -62,6 +63,15 @@ class GemmaModelManager {
   }
 
   Future<StoredGemmaModelInfo> inspectModel(String? configuredPath) async {
+    if (kIsWeb) {
+      return const StoredGemmaModelInfo(
+        exists: false,
+        path: null,
+        fileName: null,
+        sizeBytes: 0,
+      );
+    }
+
     if (configuredPath != null && configuredPath.isNotEmpty) {
       final file = File(configuredPath);
       if (await file.exists()) {
@@ -75,7 +85,6 @@ class GemmaModelManager {
       }
     }
 
-    // Check default location if configuredPath was cleared or moved
     final dir = await _modelsDirectory();
     final entities = await dir.list().toList();
     for (final entity in entities) {
@@ -103,6 +112,12 @@ class GemmaModelManager {
   /// Opens the platform file picker and imports a `.litertlm` or `.task` model
   /// into persistent app storage so the native LiteRT-LM runtime can mmap it.
   Future<StoredGemmaModelInfo?> pickAndImportModelFile() async {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'On-device Gemma 4 E2B (.litertlm) requires Android or iOS. Use Cloud Gemini API on Web.',
+      );
+    }
+
     final result = await FilePicker.platform.pickFiles(
       type: FileType.any,
       allowMultiple: false,
@@ -147,6 +162,12 @@ class GemmaModelManager {
     required Uri url,
     String fileName = AppConstants.defaultGemmaModelFileName,
   }) async* {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'On-device Gemma 4 E2B model downloads require Android or iOS.',
+      );
+    }
+
     final modelsDir = await _modelsDirectory();
     final sanitizedName = p.basename(fileName).isEmpty
         ? AppConstants.defaultGemmaModelFileName
@@ -211,7 +232,7 @@ class GemmaModelManager {
   }
 
   Future<void> deleteModel(String? path) async {
-    if (path == null || path.isEmpty) return;
+    if (kIsWeb || path == null || path.isEmpty) return;
     final file = File(path);
     if (await file.exists()) {
       await file.delete();

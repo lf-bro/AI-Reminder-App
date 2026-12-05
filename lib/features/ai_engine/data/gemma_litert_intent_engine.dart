@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
@@ -37,6 +38,7 @@ class GemmaLiteRtIntentEngine implements AIIntentEngine {
 
   @override
   Future<bool> isReady() async {
+    if (kIsWeb) return false;
     final stored = await _modelManager.inspectModel(_modelPath);
     if (!stored.exists) return false;
     final status = await _channel.getRuntimeStatus();
@@ -50,6 +52,12 @@ class GemmaLiteRtIntentEngine implements AIIntentEngine {
     required String timeZoneName,
     List<ReminderItem> activeReminders = const [],
   }) async {
+    if (kIsWeb) {
+      throw const AIEngineException(
+        'On-Device Gemma 4 E2B is only supported on Android & iOS. Open Settings and switch to Cloud · Gemini API for Web.',
+      );
+    }
+
     final stored = await _modelManager.inspectModel(_modelPath);
     if (!stored.exists || stored.path == null) {
       throw const AIEngineException(
