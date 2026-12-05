@@ -1,0 +1,55 @@
+name: ai_reminder_app
+description: "Hands-free voice-activated AI Reminder & Notes App with Hybrid Cloud (Gemini) & On-Device (Gemma 4 E2B via LiteRT-LM) intelligence."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State Management & Architecture
+  flutter_riverpod: ^2.6.1
+
+  # Cloud AI (Gemini API)
+  google_generative_ai: ^0.4.6
+
+  # Local Persistence & Secure Storage
+  sqflite: ^2.4.1
+  path: ^1.9.1
+  path_provider: ^2.1.5
+  shared_preferences: ^2.5.3
+  flutter_secure_storage: ^9.2.4
+
+  # Notifications & Timezone
+  flutter_local_notifications: ^18.0.1
+  timezone: ^0.10.0
+  flutter_timezone: ^4.1.0
+
+  # Voice, Audio & Background Service
+  speech_to_text: ^7.0.0
+  flutter_tts: ^4.2.2
+  flutter_foreground_task: ^8.17.0
+  permission_handler: ^11.4.0
+  audioplayers: ^6.4.0
+
+  # File / Model Management & Networking
+  file_picker: ^9.0.2
+  http: ^1.3.0
+
+  # UI & Utilities
+  google_fonts: 9.0.0
+  intl: ^0.20.2
+  uuid: ^4.5.1
+
+  material_ui: any
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
