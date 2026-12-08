@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -528,9 +530,7 @@ class _AmbientBackground extends StatelessWidget {
 }
 
 class _TopHeader extends StatelessWidget {
-  const _TopHeader({
-    required this.onOpenSettings,
-  });
+  const _TopHeader({required this.onOpenSettings});
 
   final VoidCallback onOpenSettings;
 
@@ -700,57 +700,63 @@ class _EmptyFeedCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: AppTheme.glassFill,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppTheme.glassBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final content = Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.glassFill,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.glassBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.tips_and_updates_outlined,
-                    color: AppTheme.electricCyan,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'No reminders or notes yet',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ],
+              const Icon(
+                Icons.tips_and_updates_outlined,
+                color: AppTheme.electricCyan,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(width: 10),
               Text(
-                'Speak naturally after the wake phrase, or test the AI intent parser with a sample prompt.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: onTrySample,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppTheme.electricCyan,
-                  side: BorderSide(
-                    color: AppTheme.electricCyan.withValues(alpha: 0.45),
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Test Sample Voice Command'),
+                'No reminders or notes yet',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 8),
+          Text(
+            'Speak naturally after the wake phrase, or test the AI intent parser with a sample prompt.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: onTrySample,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.electricCyan,
+              side: BorderSide(
+                color: AppTheme.electricCyan.withValues(alpha: 0.45),
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: const Text('Test Sample Voice Command'),
+          ),
+        ],
       ),
+    );
+    final useBackdropBlur =
+        kIsWeb || defaultTargetPlatform != TargetPlatform.android;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: useBackdropBlur
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: content,
+            )
+          : content,
     );
   }
 }

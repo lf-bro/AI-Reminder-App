@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
@@ -30,6 +32,128 @@ class ReminderCard extends StatelessWidget {
       ReminderPriority.low => AppTheme.electricCyan,
     };
 
+    final content = InkWell(
+      onTap: onToggleComplete,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: item.isCompleted
+              ? AppTheme.obsidianSurface.withValues(alpha: 0.45)
+              : AppTheme.glassFill,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: item.isOverdue
+                ? AppTheme.coral.withValues(alpha: 0.45)
+                : AppTheme.glassBorder,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Icon(
+                item.isCompleted
+                    ? Icons.check_circle_rounded
+                    : Icons.radio_button_unchecked_rounded,
+                color: item.isCompleted ? AppTheme.emerald : priorityColor,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.title,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(
+                                decoration: item.isCompleted
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                                color: item.isCompleted
+                                    ? AppTheme.textMuted
+                                    : AppTheme.textPrimary,
+                              ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (onSpeak != null)
+                        IconButton(
+                          tooltip: 'Narrate reminder',
+                          onPressed: onSpeak,
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          icon: const Icon(
+                            Icons.volume_up_rounded,
+                            size: 18,
+                            color: AppTheme.electricCyan,
+                          ),
+                        ),
+                      const SizedBox(width: 4),
+                      _PriorityPill(
+                        priority: item.priority,
+                        color: priorityColor,
+                      ),
+                    ],
+                  ),
+                  if (item.noteBody.isNotEmpty &&
+                      item.noteBody.toLowerCase() !=
+                          item.title.toLowerCase()) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      item.noteBody,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: item.isCompleted
+                            ? AppTheme.textMuted
+                            : AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (item.reminderAt != null)
+                        _MetaChip(
+                          icon: Icons.alarm_rounded,
+                          label: _formatTimestamp(item.reminderAt!),
+                          color: item.isOverdue
+                              ? AppTheme.coral
+                              : AppTheme.electricCyan,
+                        ),
+                      if (item.recurrence != RecurrenceRule.none)
+                        _MetaChip(
+                          icon: Icons.repeat_rounded,
+                          label: item.recurrence.displayLabel,
+                          color: AppTheme.neuralViolet,
+                        ),
+                      for (final tag in item.tags.take(3)) _TagChip(label: tag),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final useBackdropBlur =
+        kIsWeb || defaultTargetPlatform != TargetPlatform.android;
+
     return Dismissible(
       key: ValueKey(item.id),
       background: _SwipeActionBackground(
@@ -56,132 +180,12 @@ class ReminderCard extends StatelessWidget {
       onDismissed: (_) => onDelete(),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: InkWell(
-            onTap: onToggleComplete,
-            borderRadius: BorderRadius.circular(18),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: item.isCompleted
-                    ? AppTheme.obsidianSurface.withValues(alpha: 0.45)
-                    : AppTheme.glassFill,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: item.isOverdue
-                      ? AppTheme.coral.withValues(alpha: 0.45)
-                      : AppTheme.glassBorder,
-                ),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Icon(
-                      item.isCompleted
-                          ? Icons.check_circle_rounded
-                          : Icons.radio_button_unchecked_rounded,
-                      color: item.isCompleted
-                          ? AppTheme.emerald
-                          : priorityColor,
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                item.title,
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(
-                                      decoration: item.isCompleted
-                                          ? TextDecoration.lineThrough
-                                          : null,
-                                      color: item.isCompleted
-                                          ? AppTheme.textMuted
-                                          : AppTheme.textPrimary,
-                                    ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            if (onSpeak != null)
-                              IconButton(
-                                tooltip: 'Narrate reminder',
-                                onPressed: onSpeak,
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(
-                                  minWidth: 28,
-                                  minHeight: 28,
-                                ),
-                                icon: const Icon(
-                                  Icons.volume_up_rounded,
-                                  size: 18,
-                                  color: AppTheme.electricCyan,
-                                ),
-                              ),
-                            const SizedBox(width: 4),
-                            _PriorityPill(
-                              priority: item.priority,
-                              color: priorityColor,
-                            ),
-                          ],
-                        ),
-                        if (item.noteBody.isNotEmpty &&
-                            item.noteBody.toLowerCase() !=
-                                item.title.toLowerCase()) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            item.noteBody,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: item.isCompleted
-                                      ? AppTheme.textMuted
-                                      : AppTheme.textSecondary,
-                                ),
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (item.reminderAt != null)
-                              _MetaChip(
-                                icon: Icons.alarm_rounded,
-                                label: _formatTimestamp(item.reminderAt!),
-                                color: item.isOverdue
-                                    ? AppTheme.coral
-                                    : AppTheme.electricCyan,
-                              ),
-                            if (item.recurrence != RecurrenceRule.none)
-                              _MetaChip(
-                                icon: Icons.repeat_rounded,
-                                label: item.recurrence.displayLabel,
-                                color: AppTheme.neuralViolet,
-                              ),
-                            for (final tag in item.tags.take(3))
-                              _TagChip(label: tag),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        child: useBackdropBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                child: content,
+              )
+            : content,
       ),
     );
   }
