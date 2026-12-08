@@ -44,6 +44,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   }
 
   static const String _announcedPrefsKey = 'nova_announced_reminders_v1';
+  static const int _maxPassiveClientRetries = 5;
 
   final Ref _ref;
   late final ChimePlayer _chimePlayer;
@@ -55,6 +56,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   bool _disposed = false;
   bool _isCancellingSpeech = false;
   bool _isNarratingDueReminder = false;
+  int _passiveClientErrorRetries = 0;
   int _sessionEpoch = 0;
   String _activeCapturedText = '';
 
@@ -730,6 +732,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
     final words = result.recognizedWords.trim();
     if (words.isEmpty) return;
+    _passiveClientErrorRetries = 0;
 
     final match = WakeWordDetector.match(
       transcript: words,
@@ -1054,6 +1057,31 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     }
 
     if (state.phase == VoiceAssistantPhase.passiveListening) {
+      if (msg.contains('error_no_match') ||
+          msg.contains('error_speech_timeout')) {
+        _passiveClientErrorRetries = 0;
+        _schedulePassiveRestart(currentEpoch, delayMs: 350);
+        return;
+      }
+
+      if (msg.contains('error_client')) {
+        _passiveClientErrorRetries++;
+        if (_passiveClientErrorRetries >= _maxPassiveClientRetries) {
+          _restartTimer?.cancel();
+          state = state.copyWith(
+            phase: VoiceAssistantPhase.error,
+            soundLevel: 0.0,
+            statusMessage: 'Speech service unavailable',
+            errorMessage: error.errorMsg,
+          );
+          return;
+        }
+
+        final delayMs = 500 * (1 << (_passiveClientErrorRetries - 1));
+        _schedulePassiveRestart(currentEpoch, delayMs: delayMs);
+        return;
+      }
+
       if (error.permanent) {
         _restartTimer?.cancel();
         state = state.copyWith(

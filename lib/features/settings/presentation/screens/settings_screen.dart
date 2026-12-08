@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -39,8 +41,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _loadInitialFields() async {
     final notifier = ref.read(settingsProvider.notifier);
     final key = await notifier.readGeminiApiKey();
-    final settings =
-        ref.read(settingsProvider).value ?? AppSettings.defaults();
+    final settings = ref.read(settingsProvider).value ?? AppSettings.defaults();
     if (!mounted) return;
     setState(() {
       _apiKeyController.text = key ?? '';
@@ -248,28 +249,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: settings.alwaysOnWakeEnabled,
-                  activeThumbColor: AppTheme.electricCyan,
-                  title: const Text('Always-On Wake Word Listener'),
-                  subtitle: Text(
-                    'Continuously listen for "${settings.wakePhrase}" hands-free.',
-                    style: Theme.of(context).textTheme.bodyMedium,
+                Material(
+                  color: Colors.transparent,
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: settings.alwaysOnWakeEnabled,
+                    activeThumbColor: AppTheme.electricCyan,
+                    title: const Text('Always-On Wake Word Listener'),
+                    subtitle: Text(
+                      'Continuously listen for "${settings.wakePhrase}" hands-free.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    onChanged: (val) => notifier.setAlwaysOnWake(val),
                   ),
-                  onChanged: (val) => notifier.setAlwaysOnWake(val),
                 ),
                 const Divider(color: AppTheme.glassBorder),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: settings.foregroundServiceEnabled,
-                  activeThumbColor: AppTheme.electricCyan,
-                  title: const Text('Android Foreground Service + Wake Lock'),
-                  subtitle: Text(
-                    'Prevents OS Doze mode from suspending the mic listener.',
-                    style: Theme.of(context).textTheme.bodyMedium,
+                Material(
+                  color: Colors.transparent,
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: settings.foregroundServiceEnabled,
+                    activeThumbColor: AppTheme.electricCyan,
+                    title: const Text('Android Foreground Service + Wake Lock'),
+                    subtitle: Text(
+                      'Prevents OS Doze mode from suspending the mic listener.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    onChanged: (val) => notifier.setForegroundService(val),
                   ),
-                  onChanged: (val) => notifier.setForegroundService(val),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -788,20 +795,24 @@ class _GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final card = Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.glassFill,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.glassBorder),
+      ),
+      child: child,
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: AppTheme.glassFill,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppTheme.glassBorder),
-          ),
-          child: child,
-        ),
-      ),
+      child: defaultTargetPlatform == TargetPlatform.android
+          ? card
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: card,
+            ),
     );
   }
 }
