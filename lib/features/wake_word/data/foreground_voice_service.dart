@@ -26,7 +26,7 @@ class _VoiceForegroundTaskHandler extends TaskHandler {
   }
 
   @override
-  Future<void> onDestroy(DateTime timestamp) async {
+  Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     FlutterForegroundTask.sendDataToMain({
       'event': 'service_stopped',
       'timestamp': timestamp.toIso8601String(),

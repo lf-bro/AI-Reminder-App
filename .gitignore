@@ -46,3 +46,39 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Android related
+android/app/gradlew
+android/app/gradlew.bat
+android/app/gradle/wrapper/gradle-wrapper.jar
+android/local.properties
+android/key.properties
+*.keystore
+*.jks
+
+# iOS/macOS related
+ios/.generated/
+ios/Flutter/App.framework
+ios/Flutter/Flutter.framework
+ios/Flutter/GeneratedPluginRegistrant.*
+ios/Flutter/ephemeral/
+ios/Pods/
+ios/Runner/GeneratedPluginRegistrant.*
+**/doc/api/
+/**/.flutter-plugins
+/**/.flutter-plugins-dependencies
+
+# Windows related
+windows/flutter/generated_plugin_registrant.cc
+windows/flutter/generated_plugin_registrant.h
+windows/flutter/generated_plugins.cmake
+
+# Linux related
+linux/flutter/generated_plugin_registrant.cc
+linux/flutter/generated_plugin_registrant.h
+linux/flutter/generated_plugins.cmake
+
+# MacOS related
+macos/Flutter/GeneratedPluginRegistrant.swift
+macos/Flutter/ephemeral/
+macos/Pods/

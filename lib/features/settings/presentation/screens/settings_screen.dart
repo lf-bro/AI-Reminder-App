@@ -40,7 +40,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final notifier = ref.read(settingsProvider.notifier);
     final key = await notifier.readGeminiApiKey();
     final settings =
-        ref.read(settingsProvider).valueOrNull ?? AppSettings.defaults();
+        ref.read(settingsProvider).value ?? AppSettings.defaults();
     if (!mounted) return;
     setState(() {
       _apiKeyController.text = key ?? '';
@@ -60,7 +60,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final settings =
-        ref.watch(settingsProvider).valueOrNull ?? AppSettings.defaults();
+        ref.watch(settingsProvider).value ?? AppSettings.defaults();
     final notifier = ref.read(settingsProvider.notifier);
 
     return Scaffold(
@@ -689,7 +689,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _startModelDownload(SettingsNotifier notifier) async {
     final uri = Uri.tryParse(_downloadUrlController.text.trim());
-    if (uri == null || !uri.hasScheme) {
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a valid HTTPS model URL.')),
       );

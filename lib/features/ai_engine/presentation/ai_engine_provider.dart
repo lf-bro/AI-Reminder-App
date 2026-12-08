@@ -18,38 +18,39 @@ final gemmaModelManagerProvider = Provider<GemmaModelManager>(
 
 /// Provides the currently selected [AIIntentEngine] (Cloud Gemini vs On-Device Gemma 4 E2B).
 final activeAIEngineProvider = Provider<AIIntentEngine>((ref) {
-  final settings =
-      ref.watch(settingsProvider).valueOrNull ?? AppSettings.defaults();
+  final AppSettings settings =
+      ref.watch(settingsProvider).value ?? AppSettings.defaults();
   final secureStorage = ref.watch(secureStorageServiceProvider);
   final channel = ref.watch(liteRtLmChannelProvider);
   final modelManager = ref.watch(gemmaModelManagerProvider);
 
   return switch (settings.engineMode) {
     AIEngineMode.cloudGemini => GeminiIntentEngine(
-        secureStorage: secureStorage,
-        modelName: settings.geminiModel,
-      ),
+      secureStorage: secureStorage,
+      modelName: settings.geminiModel,
+    ),
     AIEngineMode.onDeviceGemma => GemmaLiteRtIntentEngine(
-        channel: channel,
-        modelManager: modelManager,
-        modelPath: settings.gemmaModelPath,
-        backend: settings.liteRtBackend,
-      ),
+      channel: channel,
+      modelManager: modelManager,
+      modelPath: settings.gemmaModelPath,
+      backend: settings.liteRtBackend,
+    ),
   };
 });
 
 final liteRtRuntimeStatusProvider =
     FutureProvider.autoDispose<LiteRtRuntimeStatus>((ref) {
-  return ref.watch(liteRtLmChannelProvider).getRuntimeStatus();
-});
+      return ref.watch(liteRtLmChannelProvider).getRuntimeStatus();
+    });
 
-final deviceMemoryInfoProvider =
-    FutureProvider.autoDispose<DeviceMemoryInfo>((ref) {
+final deviceMemoryInfoProvider = FutureProvider.autoDispose<DeviceMemoryInfo>((
+  ref,
+) {
   return ref.watch(liteRtLmChannelProvider).getDeviceMemoryInfo();
 });
 
 final storedGemmaModelProvider =
     FutureProvider.autoDispose<StoredGemmaModelInfo>((ref) {
-  final path = ref.watch(settingsProvider).valueOrNull?.gemmaModelPath;
-  return ref.watch(gemmaModelManagerProvider).inspectModel(path);
-});
+      final path = ref.watch(settingsProvider).value?.gemmaModelPath;
+      return ref.watch(gemmaModelManagerProvider).inspectModel(path);
+    });

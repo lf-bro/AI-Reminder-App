@@ -29,7 +29,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final settings =
-        ref.watch(settingsProvider).valueOrNull ?? AppSettings.defaults();
+        ref.watch(settingsProvider).value ?? AppSettings.defaults();
     final pipelineState = ref.watch(voicePipelineProvider);
     final pipelineCtrl = ref.read(voicePipelineProvider.notifier);
     final remindersAsync = ref.watch(remindersProvider);
@@ -42,130 +42,130 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
       },
       child: Scaffold(
-      body: Stack(
-        children: [
-          // Ambient Midnight Obsidian background gradients
-          const _AmbientBackground(),
-          SafeArea(
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                    child: Column(
-                      children: [
-                        _TopHeader(
-                          settings: settings,
-                          pipelineState: pipelineState,
-                          onOpenSettings: () => _openSettings(context),
-                          onToggleHandsFree: () async {
-                            if (settings.alwaysOnWakeEnabled &&
-                                pipelineState.phase ==
-                                    VoiceAssistantPhase.idle) {
-                              await pipelineCtrl.startHandsFreeMode();
-                              return;
-                            }
-                            final next = !settings.alwaysOnWakeEnabled;
-                            await ref
-                                .read(settingsProvider.notifier)
-                                .setAlwaysOnWake(next);
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        VoiceOrb(
-                          phase: pipelineState.phase,
-                          soundLevel: pipelineState.soundLevel,
-                          onTap: () => pipelineCtrl.onVoiceOrbTapped(),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          pipelineState.statusMessage,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color:
-                                    pipelineState.phase ==
-                                        VoiceAssistantPhase.error
-                                    ? AppTheme.coral
-                                    : AppTheme.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _ActionPillButton(
-                              icon: Icons.mic_rounded,
-                              label:
+        body: Stack(
+          children: [
+            // Ambient Midnight Obsidian background gradients
+            const _AmbientBackground(),
+            SafeArea(
+              child: CustomScrollView(
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                      child: Column(
+                        children: [
+                          _TopHeader(
+                            settings: settings,
+                            pipelineState: pipelineState,
+                            onOpenSettings: () => _openSettings(context),
+                            onToggleHandsFree: () async {
+                              if (settings.alwaysOnWakeEnabled &&
                                   pipelineState.phase ==
-                                      VoiceAssistantPhase.activeListening
-                                  ? 'Finish'
-                                  : 'Speak Now',
-                              accent: AppTheme.electricCyan,
-                              onTap: () => pipelineCtrl.onVoiceOrbTapped(),
-                            ),
-                            const SizedBox(width: 10),
-                            _ActionPillButton(
-                              icon: Icons.keyboard_alt_outlined,
-                              label: 'Type Command',
-                              accent: AppTheme.neuralViolet,
-                              onTap: () => _showTypeCommandSheet(context),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        if (pipelineState.activeDueReminder != null) ...[
-                          _DueReminderAlertBanner(
-                            item: pipelineState.activeDueReminder!,
-                            onComplete: () {
-                              final due = pipelineState.activeDueReminder!;
-                              ref
-                                  .read(remindersProvider.notifier)
-                                  .toggleCompleted(due);
+                                      VoiceAssistantPhase.idle) {
+                                await pipelineCtrl.startHandsFreeMode();
+                                return;
+                              }
+                              final next = !settings.alwaysOnWakeEnabled;
+                              await ref
+                                  .read(settingsProvider.notifier)
+                                  .setAlwaysOnWake(next);
                             },
                           ),
                           const SizedBox(height: 12),
+                          VoiceOrb(
+                            phase: pipelineState.phase,
+                            soundLevel: pipelineState.soundLevel,
+                            onTap: () => pipelineCtrl.onVoiceOrbTapped(),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            pipelineState.statusMessage,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color:
+                                      pipelineState.phase ==
+                                          VoiceAssistantPhase.error
+                                      ? AppTheme.coral
+                                      : AppTheme.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              _ActionPillButton(
+                                icon: Icons.mic_rounded,
+                                label:
+                                    pipelineState.phase ==
+                                        VoiceAssistantPhase.activeListening
+                                    ? 'Finish'
+                                    : 'Speak Now',
+                                accent: AppTheme.electricCyan,
+                                onTap: () => pipelineCtrl.onVoiceOrbTapped(),
+                              ),
+                              const SizedBox(width: 10),
+                              _ActionPillButton(
+                                icon: Icons.keyboard_alt_outlined,
+                                label: 'Type Command',
+                                accent: AppTheme.neuralViolet,
+                                onTap: () => _showTypeCommandSheet(context),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          if (pipelineState.activeDueReminder != null) ...[
+                            _DueReminderAlertBanner(
+                              item: pipelineState.activeDueReminder!,
+                              onComplete: () {
+                                final due = pipelineState.activeDueReminder!;
+                                ref
+                                    .read(remindersProvider.notifier)
+                                    .toggleCompleted(due);
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          LiveTranscriptPill(
+                            pipelineState: pipelineState,
+                            wakePhrase: _titleCase(settings.wakePhrase),
+                          ),
+                          const SizedBox(height: 22),
                         ],
-                        LiveTranscriptPill(
-                          pipelineState: pipelineState,
-                          wakePhrase: _titleCase(settings.wakePhrase),
-                        ),
-                        const SizedBox(height: 22),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-                ...remindersAsync.when(
-                  loading: () => [
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                    ),
-                  ],
-                  error: (err, _) => [
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Text(
-                          'Failed to load reminders: $err',
-                          style: const TextStyle(color: AppTheme.coral),
+                  ...remindersAsync.when(
+                    loading: () => [
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(child: CircularProgressIndicator()),
                         ),
                       ),
-                    ),
-                  ],
-                  data: (items) => _buildReminderSections(context, items),
-                ),
-                const SliverToBoxAdapter(child: SizedBox(height: 36)),
-              ],
+                    ],
+                    error: (err, _) => [
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Text(
+                            'Failed to load reminders: $err',
+                            style: const TextStyle(color: AppTheme.coral),
+                          ),
+                        ),
+                      ),
+                    ],
+                    data: (items) => _buildReminderSections(context, items),
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 36)),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -676,10 +676,7 @@ class _ActionPillButton extends StatelessWidget {
 }
 
 class _DueReminderAlertBanner extends StatelessWidget {
-  const _DueReminderAlertBanner({
-    required this.item,
-    required this.onComplete,
-  });
+  const _DueReminderAlertBanner({required this.item, required this.onComplete});
 
   final ReminderItem item;
   final VoidCallback onComplete;
@@ -697,9 +694,7 @@ class _DueReminderAlertBanner extends StatelessWidget {
           ],
         ),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppTheme.emerald.withValues(alpha: 0.55),
-        ),
+        border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.55)),
       ),
       child: Row(
         children: [
@@ -715,11 +710,11 @@ class _DueReminderAlertBanner extends StatelessWidget {
                 Text(
                   'REMINDER DUE · SPEAKING',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: AppTheme.emerald,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                      ),
+                    color: AppTheme.emerald,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
