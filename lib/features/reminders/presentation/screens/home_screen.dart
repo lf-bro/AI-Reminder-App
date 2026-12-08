@@ -7,6 +7,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
+import '../../../settings/presentation/widgets/ai_setup_dialog.dart';
 import '../../../settings/presentation/settings_provider.dart';
 import '../../../wake_word/presentation/voice_pipeline_controller.dart';
 import '../../../wake_word/presentation/voice_pipeline_state.dart';
@@ -25,11 +26,17 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _showCompleted = false;
+  bool _initialSetupDialogScheduled = false;
 
   @override
   Widget build(BuildContext context) {
-    final settings =
-        ref.watch(settingsProvider).value ?? AppSettings.defaults();
+    final settingsAsync = ref.watch(settingsProvider);
+    final settings = settingsAsync.value ?? AppSettings.defaults();
+    if (settingsAsync.hasValue &&
+        !settings.aiSetupCompleted &&
+        !_initialSetupDialogScheduled) {
+      _scheduleInitialSetupDialog(context);
+    }
     final pipelineState = ref.watch(voicePipelineProvider);
     final pipelineCtrl = ref.read(voicePipelineProvider.notifier);
     final remindersAsync = ref.watch(remindersProvider);
@@ -56,21 +63,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       child: Column(
                         children: [
                           _TopHeader(
-                            settings: settings,
-                            pipelineState: pipelineState,
                             onOpenSettings: () => _openSettings(context),
-                            onToggleHandsFree: () async {
-                              if (settings.alwaysOnWakeEnabled &&
-                                  pipelineState.phase ==
-                                      VoiceAssistantPhase.idle) {
-                                await pipelineCtrl.startHandsFreeMode();
-                                return;
-                              }
-                              final next = !settings.alwaysOnWakeEnabled;
-                              await ref
-                                  .read(settingsProvider.notifier)
-                                  .setAlwaysOnWake(next);
-                            },
                           ),
                           const SizedBox(height: 12),
                           VoiceOrb(
@@ -377,6 +370,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
   }
 
+  void _scheduleInitialSetupDialog(BuildContext context) {
+    _initialSetupDialogScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const AISetupDialog(allowDismiss: false),
+      ).then((_) {
+        _initialSetupDialogScheduled = false;
+      });
+    });
+  }
+
   Future<void> _showTypeCommandSheet(BuildContext context) async {
     final controller = TextEditingController();
     await showModalBottomSheet<void>(
@@ -522,22 +529,13 @@ class _AmbientBackground extends StatelessWidget {
 
 class _TopHeader extends StatelessWidget {
   const _TopHeader({
-    required this.settings,
-    required this.pipelineState,
     required this.onOpenSettings,
-    required this.onToggleHandsFree,
   });
 
-  final AppSettings settings;
-  final VoicePipelineState pipelineState;
   final VoidCallback onOpenSettings;
-  final VoidCallback onToggleHandsFree;
 
   @override
   Widget build(BuildContext context) {
-    final isCloud = settings.engineMode == AIEngineMode.cloudGemini;
-    final engineColor = isCloud ? AppTheme.electricCyan : AppTheme.neuralViolet;
-
     return Row(
       children: [
         Container(
@@ -569,62 +567,11 @@ class _TopHeader extends StatelessWidget {
                   fontSize: 16.5,
                 ),
               ),
-              GestureDetector(
-                onTap: onOpenSettings,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: engineColor,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        pipelineState.activeEngineLabel,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: engineColor, fontSize: 11.5),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
         IconButton(
-          tooltip: settings.alwaysOnWakeEnabled
-              ? 'Pause hands-free wake word'
-              : 'Enable hands-free wake word',
-          onPressed: onToggleHandsFree,
-          style: IconButton.styleFrom(
-            backgroundColor: settings.alwaysOnWakeEnabled
-                ? AppTheme.electricCyan.withValues(alpha: 0.14)
-                : AppTheme.glassFill,
-            side: BorderSide(
-              color: settings.alwaysOnWakeEnabled
-                  ? AppTheme.electricCyan.withValues(alpha: 0.4)
-                  : AppTheme.glassBorder,
-            ),
-          ),
-          icon: Icon(
-            settings.alwaysOnWakeEnabled
-                ? Icons.hearing_rounded
-                : Icons.hearing_disabled_rounded,
-            size: 20,
-            color: settings.alwaysOnWakeEnabled
-                ? AppTheme.electricCyan
-                : AppTheme.textSecondary,
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          tooltip: 'AI Engine & Voice Settings',
+          tooltip: 'Settings',
           onPressed: onOpenSettings,
           style: IconButton.styleFrom(
             backgroundColor: AppTheme.glassFill,

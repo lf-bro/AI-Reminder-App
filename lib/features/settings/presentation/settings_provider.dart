@@ -90,6 +90,10 @@ class SettingsNotifier extends StateNotifier<AsyncValue<AppSettings>> {
     await updateSettings((s) => s.copyWith(liteRtBackend: backend));
   }
 
+  Future<void> completeAiSetup() async {
+    await updateSettings((s) => s.copyWith(aiSetupCompleted: true));
+  }
+
   Future<String?> readGeminiApiKey() => _repository.getGeminiApiKey();
 }
 

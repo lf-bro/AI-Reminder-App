@@ -32,6 +32,9 @@ class AppConstants {
 
   // Default recommended Gemma 4 E2B LiteRT-LM filename
   static const String defaultGemmaModelFileName = 'gemma-4-E2B-it.litertlm';
+  static const String defaultGemmaModelDownloadUrl =
+      'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm';
+  static const String defaultGemmaModelDownloadSize = '2.6 GB';
 
   // Recommended minimum RAM in MB for Gemma 4 E2B quantized inference
   static const int recommendedMinRamMb = 4096;

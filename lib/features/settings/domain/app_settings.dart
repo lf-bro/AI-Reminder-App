@@ -48,6 +48,7 @@ class AppSettings {
     required this.ttsSpeechRate,
     required this.gemmaModelPath,
     required this.liteRtBackend,
+    this.aiSetupCompleted = false,
   });
 
   factory AppSettings.defaults() => const AppSettings(
@@ -55,12 +56,13 @@ class AppSettings {
         geminiModel: AppConstants.defaultGeminiModel,
         hasGeminiApiKey: false,
         wakePhrase: AppConstants.defaultWakePhrase,
-        alwaysOnWakeEnabled: true,
+        alwaysOnWakeEnabled: false,
         foregroundServiceEnabled: true,
         wakeSensitivity: 0.75,
         ttsSpeechRate: 0.50,
         gemmaModelPath: null,
         liteRtBackend: LiteRtBackend.gpu,
+        aiSetupCompleted: false,
       );
 
   final AIEngineMode engineMode;
@@ -73,6 +75,7 @@ class AppSettings {
   final double ttsSpeechRate;
   final String? gemmaModelPath;
   final LiteRtBackend liteRtBackend;
+  final bool aiSetupCompleted;
 
   AppSettings copyWith({
     AIEngineMode? engineMode,
@@ -86,6 +89,7 @@ class AppSettings {
     String? gemmaModelPath,
     bool clearGemmaModelPath = false,
     LiteRtBackend? liteRtBackend,
+    bool? aiSetupCompleted,
   }) {
     return AppSettings(
       engineMode: engineMode ?? this.engineMode,
@@ -101,6 +105,7 @@ class AppSettings {
           ? null
           : (gemmaModelPath ?? this.gemmaModelPath),
       liteRtBackend: liteRtBackend ?? this.liteRtBackend,
+      aiSetupCompleted: aiSetupCompleted ?? this.aiSetupCompleted,
     );
   }
 }
