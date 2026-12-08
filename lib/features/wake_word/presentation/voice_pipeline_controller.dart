@@ -185,6 +185,8 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
     state = state.copyWith(
       micPermissionGranted: micStatus.isGranted,
+      micPermissionNeedsSettings:
+          micStatus.isPermanentlyDenied || micStatus.isRestricted,
       foregroundServiceRunning: fgRunning,
     );
 
@@ -444,20 +446,41 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       return true;
     }
 
-    final micResult = await Permission.microphone.request();
+    var micResult = await Permission.microphone.status;
+    if (micResult.isDenied) {
+      micResult = await Permission.microphone.request();
+    }
     await NotificationService.instance.requestPermissions();
 
     final granted = micResult.isGranted;
-    state = state.copyWith(micPermissionGranted: granted);
+    final needsSettings =
+        micResult.isPermanentlyDenied || micResult.isRestricted;
+    state = state.copyWith(
+      micPermissionGranted: granted,
+      micPermissionNeedsSettings: needsSettings,
+    );
     if (!granted) {
       state = state.copyWith(
         phase: VoiceAssistantPhase.error,
-        statusMessage: 'Microphone permission required for voice commands',
-        errorMessage:
-            'Microphone access was denied. Enable it in system settings to use hands-free mode.',
+        statusMessage: needsSettings
+            ? 'Microphone blocked · Allow access in app settings'
+            : 'Microphone permission required for voice commands',
+        errorMessage: needsSettings
+            ? 'Microphone access is blocked. Allow it in app settings, then try again.'
+            : 'Microphone access was denied. Allow it to use voice commands.',
       );
     }
     return granted;
+  }
+
+  Future<void> openMicrophoneSettings() async {
+    final opened = await openAppSettings();
+    if (!opened && !_disposed) {
+      state = state.copyWith(
+        statusMessage: 'Unable to open app settings',
+        errorMessage: 'Open this app’s settings and allow microphone access.',
+      );
+    }
   }
 
   Future<bool> _ensureSpeechInitialized() async {
@@ -1031,8 +1054,17 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     }
 
     if (state.phase == VoiceAssistantPhase.passiveListening) {
-      final delay = error.permanent ? 1200 : 400;
-      _schedulePassiveRestart(currentEpoch, delayMs: delay);
+      if (error.permanent) {
+        _restartTimer?.cancel();
+        state = state.copyWith(
+          phase: VoiceAssistantPhase.error,
+          soundLevel: 0.0,
+          statusMessage: 'Speech recognition stopped',
+          errorMessage: error.errorMsg,
+        );
+        return;
+      }
+      _schedulePassiveRestart(currentEpoch, delayMs: 1500);
       return;
     }
 

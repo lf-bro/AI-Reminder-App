@@ -92,6 +92,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   fontWeight: FontWeight.w500,
                                 ),
                           ),
+                          if (pipelineState.micPermissionNeedsSettings)
+                            TextButton.icon(
+                              onPressed: pipelineCtrl.openMicrophoneSettings,
+                              icon: const Icon(Icons.settings_rounded),
+                              label: const Text('Open app settings'),
+                            ),
                           const SizedBox(height: 14),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.center,

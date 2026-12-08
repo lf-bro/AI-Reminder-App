@@ -22,6 +22,7 @@ class VoicePipelineState {
     required this.foregroundServiceRunning,
     required this.activeEngineLabel,
     this.needsUserGesture = false,
+    this.micPermissionNeedsSettings = false,
     this.activeDueReminder,
     this.lastIntentResult,
     this.errorMessage,
@@ -45,6 +46,7 @@ class VoicePipelineState {
   final bool foregroundServiceRunning;
   final String activeEngineLabel;
   final bool needsUserGesture;
+  final bool micPermissionNeedsSettings;
   final ReminderItem? activeDueReminder;
   final AIIntentResult? lastIntentResult;
   final String? errorMessage;
@@ -67,6 +69,7 @@ class VoicePipelineState {
     bool? foregroundServiceRunning,
     String? activeEngineLabel,
     bool? needsUserGesture,
+    bool? micPermissionNeedsSettings,
     ReminderItem? activeDueReminder,
     bool clearActiveDueReminder = false,
     AIIntentResult? lastIntentResult,
@@ -84,6 +87,8 @@ class VoicePipelineState {
           foregroundServiceRunning ?? this.foregroundServiceRunning,
       activeEngineLabel: activeEngineLabel ?? this.activeEngineLabel,
       needsUserGesture: needsUserGesture ?? this.needsUserGesture,
+      micPermissionNeedsSettings:
+          micPermissionNeedsSettings ?? this.micPermissionNeedsSettings,
       activeDueReminder: clearActiveDueReminder
           ? null
           : (activeDueReminder ?? this.activeDueReminder),
