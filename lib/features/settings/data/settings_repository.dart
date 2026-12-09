@@ -20,6 +20,7 @@ class SettingsRepository {
   static const String _kTtsSpeechRate = 'settings_tts_speech_rate';
   static const String _kGemmaModelPath = 'settings_gemma_model_path';
   static const String _kLiteRtBackend = 'settings_litert_backend';
+  static const String _kAiSetupCompleted = 'settings_ai_setup_completed';
 
   Future<AppSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -37,18 +38,31 @@ class SettingsRepository {
       await prefs.setBool(_kModelMigrated35, true);
     }
 
+    final engineMode = AIEngineMode.fromStorage(prefs.getString(_kEngineMode));
+    final gemmaModelPath = prefs.getString(_kGemmaModelPath);
+    final hasApiKey = apiKey != null && apiKey.isNotEmpty;
+    final savedSetupCompleted = prefs.getBool(_kAiSetupCompleted);
+    final setupCompleted = savedSetupCompleted ??
+        (hasApiKey ||
+            (engineMode == AIEngineMode.onDeviceGemma &&
+                gemmaModelPath != null));
+    if (savedSetupCompleted == null && setupCompleted) {
+      await prefs.setBool(_kAiSetupCompleted, true);
+    }
+
     return AppSettings(
-      engineMode: AIEngineMode.fromStorage(prefs.getString(_kEngineMode)),
+      engineMode: engineMode,
       geminiModel: geminiModel,
-      hasGeminiApiKey: apiKey != null && apiKey.isNotEmpty,
+      hasGeminiApiKey: hasApiKey,
       wakePhrase:
           prefs.getString(_kWakePhrase) ?? AppConstants.defaultWakePhrase,
-      alwaysOnWakeEnabled: prefs.getBool(_kAlwaysOnWake) ?? true,
+      alwaysOnWakeEnabled: prefs.getBool(_kAlwaysOnWake) ?? false,
       foregroundServiceEnabled: prefs.getBool(_kForegroundService) ?? true,
       wakeSensitivity: prefs.getDouble(_kWakeSensitivity) ?? 0.75,
       ttsSpeechRate: prefs.getDouble(_kTtsSpeechRate) ?? 0.50,
-      gemmaModelPath: prefs.getString(_kGemmaModelPath),
+      gemmaModelPath: gemmaModelPath,
       liteRtBackend: LiteRtBackend.fromStorage(prefs.getString(_kLiteRtBackend)),
+      aiSetupCompleted: setupCompleted,
     );
   }
 
@@ -65,6 +79,7 @@ class SettingsRepository {
     await prefs.setDouble(_kWakeSensitivity, settings.wakeSensitivity);
     await prefs.setDouble(_kTtsSpeechRate, settings.ttsSpeechRate);
     await prefs.setString(_kLiteRtBackend, settings.liteRtBackend.wireValue);
+    await prefs.setBool(_kAiSetupCompleted, settings.aiSetupCompleted);
 
     if (settings.gemmaModelPath != null &&
         settings.gemmaModelPath!.isNotEmpty) {

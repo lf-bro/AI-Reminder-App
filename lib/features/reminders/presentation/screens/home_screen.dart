@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,7 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../settings/domain/app_settings.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
+import '../../../settings/presentation/widgets/ai_setup_dialog.dart';
 import '../../../settings/presentation/settings_provider.dart';
 import '../../../wake_word/presentation/voice_pipeline_controller.dart';
 import '../../../wake_word/presentation/voice_pipeline_state.dart';
@@ -25,11 +28,17 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _showCompleted = false;
+  bool _initialSetupDialogScheduled = false;
 
   @override
   Widget build(BuildContext context) {
-    final settings =
-        ref.watch(settingsProvider).valueOrNull ?? AppSettings.defaults();
+    final settingsAsync = ref.watch(settingsProvider);
+    final settings = settingsAsync.value ?? AppSettings.defaults();
+    if (settingsAsync.hasValue &&
+        !settings.aiSetupCompleted &&
+        !_initialSetupDialogScheduled) {
+      _scheduleInitialSetupDialog(context);
+    }
     final pipelineState = ref.watch(voicePipelineProvider);
     final pipelineCtrl = ref.read(voicePipelineProvider.notifier);
     final remindersAsync = ref.watch(remindersProvider);
@@ -42,130 +51,122 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         }
       },
       child: Scaffold(
-      body: Stack(
-        children: [
-          // Ambient Midnight Obsidian background gradients
-          const _AmbientBackground(),
-          SafeArea(
-            child: CustomScrollView(
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                    child: Column(
-                      children: [
-                        _TopHeader(
-                          settings: settings,
-                          pipelineState: pipelineState,
-                          onOpenSettings: () => _openSettings(context),
-                          onToggleHandsFree: () async {
-                            if (settings.alwaysOnWakeEnabled &&
-                                pipelineState.phase ==
-                                    VoiceAssistantPhase.idle) {
-                              await pipelineCtrl.startHandsFreeMode();
-                              return;
-                            }
-                            final next = !settings.alwaysOnWakeEnabled;
-                            await ref
-                                .read(settingsProvider.notifier)
-                                .setAlwaysOnWake(next);
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        VoiceOrb(
-                          phase: pipelineState.phase,
-                          soundLevel: pipelineState.soundLevel,
-                          onTap: () => pipelineCtrl.onVoiceOrbTapped(),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          pipelineState.statusMessage,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color:
-                                    pipelineState.phase ==
-                                        VoiceAssistantPhase.error
-                                    ? AppTheme.coral
-                                    : AppTheme.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _ActionPillButton(
-                              icon: Icons.mic_rounded,
-                              label:
-                                  pipelineState.phase ==
-                                      VoiceAssistantPhase.activeListening
-                                  ? 'Finish'
-                                  : 'Speak Now',
-                              accent: AppTheme.electricCyan,
-                              onTap: () => pipelineCtrl.onVoiceOrbTapped(),
-                            ),
-                            const SizedBox(width: 10),
-                            _ActionPillButton(
-                              icon: Icons.keyboard_alt_outlined,
-                              label: 'Type Command',
-                              accent: AppTheme.neuralViolet,
-                              onTap: () => _showTypeCommandSheet(context),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        if (pipelineState.activeDueReminder != null) ...[
-                          _DueReminderAlertBanner(
-                            item: pipelineState.activeDueReminder!,
-                            onComplete: () {
-                              final due = pipelineState.activeDueReminder!;
-                              ref
-                                  .read(remindersProvider.notifier)
-                                  .toggleCompleted(due);
-                            },
+        body: Stack(
+          children: [
+            // Ambient Midnight Obsidian background gradients
+            const _AmbientBackground(),
+            SafeArea(
+              child: CustomScrollView(
+                physics: const BouncingScrollPhysics(),
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+                      child: Column(
+                        children: [
+                          _TopHeader(
+                            onOpenSettings: () => _openSettings(context),
                           ),
                           const SizedBox(height: 12),
+                          VoiceOrb(
+                            phase: pipelineState.phase,
+                            soundLevel: pipelineState.soundLevel,
+                            onTap: () => pipelineCtrl.onVoiceOrbTapped(),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            pipelineState.statusMessage,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(
+                                  color:
+                                      pipelineState.phase ==
+                                          VoiceAssistantPhase.error
+                                      ? AppTheme.coral
+                                      : AppTheme.textSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                          if (pipelineState.micPermissionNeedsSettings)
+                            TextButton.icon(
+                              onPressed: pipelineCtrl.openMicrophoneSettings,
+                              icon: const Icon(Icons.settings_rounded),
+                              label: const Text('Open app settings'),
+                            ),
+                          const SizedBox(height: 14),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              _ActionPillButton(
+                                icon: Icons.mic_rounded,
+                                label:
+                                    pipelineState.phase ==
+                                        VoiceAssistantPhase.activeListening
+                                    ? 'Finish'
+                                    : 'Speak Now',
+                                accent: AppTheme.electricCyan,
+                                onTap: () => pipelineCtrl.onVoiceOrbTapped(),
+                              ),
+                              const SizedBox(width: 10),
+                              _ActionPillButton(
+                                icon: Icons.keyboard_alt_outlined,
+                                label: 'Type Command',
+                                accent: AppTheme.neuralViolet,
+                                onTap: () => _showTypeCommandSheet(context),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 18),
+                          if (pipelineState.activeDueReminder != null) ...[
+                            _DueReminderAlertBanner(
+                              item: pipelineState.activeDueReminder!,
+                              onComplete: () {
+                                final due = pipelineState.activeDueReminder!;
+                                ref
+                                    .read(remindersProvider.notifier)
+                                    .toggleCompleted(due);
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          LiveTranscriptPill(
+                            pipelineState: pipelineState,
+                            wakePhrase: _titleCase(settings.wakePhrase),
+                          ),
+                          const SizedBox(height: 22),
                         ],
-                        LiveTranscriptPill(
-                          pipelineState: pipelineState,
-                          wakePhrase: _titleCase(settings.wakePhrase),
-                        ),
-                        const SizedBox(height: 22),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-                ...remindersAsync.when(
-                  loading: () => [
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                    ),
-                  ],
-                  error: (err, _) => [
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Text(
-                          'Failed to load reminders: $err',
-                          style: const TextStyle(color: AppTheme.coral),
+                  ...remindersAsync.when(
+                    loading: () => [
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(child: CircularProgressIndicator()),
                         ),
                       ),
-                    ),
-                  ],
-                  data: (items) => _buildReminderSections(context, items),
-                ),
-                const SliverToBoxAdapter(child: SizedBox(height: 36)),
-              ],
+                    ],
+                    error: (err, _) => [
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Text(
+                            'Failed to load reminders: $err',
+                            style: const TextStyle(color: AppTheme.coral),
+                          ),
+                        ),
+                      ),
+                    ],
+                    data: (items) => _buildReminderSections(context, items),
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 36)),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -371,6 +372,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ).push(MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
   }
 
+  void _scheduleInitialSetupDialog(BuildContext context) {
+    _initialSetupDialogScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const AISetupDialog(allowDismiss: false),
+      ).then((_) {
+        _initialSetupDialogScheduled = false;
+      });
+    });
+  }
+
   Future<void> _showTypeCommandSheet(BuildContext context) async {
     final controller = TextEditingController();
     await showModalBottomSheet<void>(
@@ -515,23 +530,12 @@ class _AmbientBackground extends StatelessWidget {
 }
 
 class _TopHeader extends StatelessWidget {
-  const _TopHeader({
-    required this.settings,
-    required this.pipelineState,
-    required this.onOpenSettings,
-    required this.onToggleHandsFree,
-  });
+  const _TopHeader({required this.onOpenSettings});
 
-  final AppSettings settings;
-  final VoicePipelineState pipelineState;
   final VoidCallback onOpenSettings;
-  final VoidCallback onToggleHandsFree;
 
   @override
   Widget build(BuildContext context) {
-    final isCloud = settings.engineMode == AIEngineMode.cloudGemini;
-    final engineColor = isCloud ? AppTheme.electricCyan : AppTheme.neuralViolet;
-
     return Row(
       children: [
         Container(
@@ -563,62 +567,11 @@ class _TopHeader extends StatelessWidget {
                   fontSize: 16.5,
                 ),
               ),
-              GestureDetector(
-                onTap: onOpenSettings,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: engineColor,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(
-                        pipelineState.activeEngineLabel,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelMedium
-                            ?.copyWith(color: engineColor, fontSize: 11.5),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         ),
         IconButton(
-          tooltip: settings.alwaysOnWakeEnabled
-              ? 'Pause hands-free wake word'
-              : 'Enable hands-free wake word',
-          onPressed: onToggleHandsFree,
-          style: IconButton.styleFrom(
-            backgroundColor: settings.alwaysOnWakeEnabled
-                ? AppTheme.electricCyan.withValues(alpha: 0.14)
-                : AppTheme.glassFill,
-            side: BorderSide(
-              color: settings.alwaysOnWakeEnabled
-                  ? AppTheme.electricCyan.withValues(alpha: 0.4)
-                  : AppTheme.glassBorder,
-            ),
-          ),
-          icon: Icon(
-            settings.alwaysOnWakeEnabled
-                ? Icons.hearing_rounded
-                : Icons.hearing_disabled_rounded,
-            size: 20,
-            color: settings.alwaysOnWakeEnabled
-                ? AppTheme.electricCyan
-                : AppTheme.textSecondary,
-          ),
-        ),
-        const SizedBox(width: 8),
-        IconButton(
-          tooltip: 'AI Engine & Voice Settings',
+          tooltip: 'Settings',
           onPressed: onOpenSettings,
           style: IconButton.styleFrom(
             backgroundColor: AppTheme.glassFill,
@@ -676,10 +629,7 @@ class _ActionPillButton extends StatelessWidget {
 }
 
 class _DueReminderAlertBanner extends StatelessWidget {
-  const _DueReminderAlertBanner({
-    required this.item,
-    required this.onComplete,
-  });
+  const _DueReminderAlertBanner({required this.item, required this.onComplete});
 
   final ReminderItem item;
   final VoidCallback onComplete;
@@ -697,9 +647,7 @@ class _DueReminderAlertBanner extends StatelessWidget {
           ],
         ),
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppTheme.emerald.withValues(alpha: 0.55),
-        ),
+        border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.55)),
       ),
       child: Row(
         children: [
@@ -715,11 +663,11 @@ class _DueReminderAlertBanner extends StatelessWidget {
                 Text(
                   'REMINDER DUE · SPEAKING',
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: AppTheme.emerald,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                      ),
+                    color: AppTheme.emerald,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -752,57 +700,63 @@ class _EmptyFeedCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: AppTheme.glassFill,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppTheme.glassBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final content = Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppTheme.glassFill,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.glassBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.tips_and_updates_outlined,
-                    color: AppTheme.electricCyan,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    'No reminders or notes yet',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ],
+              const Icon(
+                Icons.tips_and_updates_outlined,
+                color: AppTheme.electricCyan,
               ),
-              const SizedBox(height: 8),
+              const SizedBox(width: 10),
               Text(
-                'Speak naturally after the wake phrase, or test the AI intent parser with a sample prompt.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: onTrySample,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppTheme.electricCyan,
-                  side: BorderSide(
-                    color: AppTheme.electricCyan.withValues(alpha: 0.45),
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Test Sample Voice Command'),
+                'No reminders or notes yet',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 8),
+          Text(
+            'Speak naturally after the wake phrase, or test the AI intent parser with a sample prompt.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: onTrySample,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.electricCyan,
+              side: BorderSide(
+                color: AppTheme.electricCyan.withValues(alpha: 0.45),
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: const Text('Test Sample Voice Command'),
+          ),
+        ],
       ),
+    );
+    final useBackdropBlur =
+        kIsWeb || defaultTargetPlatform != TargetPlatform.android;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: useBackdropBlur
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+              child: content,
+            )
+          : content,
     );
   }
 }

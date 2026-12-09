@@ -44,7 +44,7 @@ class NotificationService {
     }
 
     try {
-      final tzName = await FlutterTimezone.getLocalTimezone();
+      final tzName = (await FlutterTimezone.getLocalTimezone()).identifier;
       tz.setLocalLocation(tz.getLocation(tzName));
       _localTimeZoneName = tzName;
     } catch (e) {
@@ -66,7 +66,7 @@ class NotificationService {
     );
 
     await _plugin.initialize(
-      initSettings,
+      settings: initSettings,
       onDidReceiveNotificationResponse: (response) {
         final payload = response.payload;
         if (payload != null && payload.isNotEmpty) {
@@ -76,8 +76,10 @@ class NotificationService {
     );
 
     if (_isAndroid) {
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidImpl = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       await androidImpl?.createNotificationChannel(
         const AndroidNotificationChannel(
           AppConstants.reminderChannelId,
@@ -99,16 +101,20 @@ class NotificationService {
     if (kIsWeb) return true;
 
     if (_isAndroid) {
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
+      final androidImpl = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       final notifGranted =
           await androidImpl?.requestNotificationsPermission() ?? true;
-      await androidImpl?.requestExactAlarmsPermission();
+      await _requestExactAlarmsPermission(androidImpl);
       return notifGranted;
     }
     if (_isIOS) {
-      final iosImpl = _plugin.resolvePlatformSpecificImplementation<
-          IOSFlutterLocalNotificationsPlugin>();
+      final iosImpl = _plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >();
       return await iosImpl?.requestPermissions(
             alert: true,
             badge: true,
@@ -143,6 +149,14 @@ class NotificationService {
         item.recurrence,
         now,
       );
+    }
+
+    if (_isAndroid) {
+      final androidImpl = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await _requestExactAlarmsPermission(androidImpl);
     }
 
     final tzScheduled = tz.TZDateTime.from(scheduledDateTime, tz.local);
@@ -181,13 +195,11 @@ class NotificationService {
 
     try {
       await _plugin.zonedSchedule(
-        item.notificationId,
-        item.title,
-        item.noteBody,
-        tzScheduled,
-        details,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
+        id: item.notificationId,
+        title: item.title,
+        body: item.noteBody,
+        scheduledDate: tzScheduled,
+        notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
         matchDateTimeComponents: matchComponents,
         payload: item.id,
@@ -195,13 +207,11 @@ class NotificationService {
     } catch (e) {
       debugPrint('Exact alarm fallback to inexactAllowWhileIdle: $e');
       await _plugin.zonedSchedule(
-        item.notificationId,
-        item.title,
-        item.noteBody,
-        tzScheduled,
-        details,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
+        id: item.notificationId,
+        title: item.title,
+        body: item.noteBody,
+        scheduledDate: tzScheduled,
+        notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         matchDateTimeComponents: matchComponents,
         payload: item.id,
@@ -212,7 +222,16 @@ class NotificationService {
   Future<void> cancelReminder(int notificationId) async {
     await initialize();
     if (kIsWeb) return;
-    await _plugin.cancel(notificationId);
+    await _plugin.cancel(id: notificationId);
+  }
+
+  Future<void> _requestExactAlarmsPermission(
+    AndroidFlutterLocalNotificationsPlugin? androidImpl,
+  ) async {
+    final canScheduleExact = await androidImpl?.canScheduleExactNotifications();
+    if (canScheduleExact == false) {
+      await androidImpl?.requestExactAlarmsPermission();
+    }
   }
 
   DateTime _nextOccurrenceAfterNow(
@@ -228,13 +247,13 @@ class NotificationService {
         RecurrenceRule.daily => candidate.add(const Duration(days: 1)),
         RecurrenceRule.weekly => candidate.add(const Duration(days: 7)),
         RecurrenceRule.monthly => DateTime(
-            candidate.year,
-            candidate.month + 1,
-            candidate.day,
-            candidate.hour,
-            candidate.minute,
-            candidate.second,
-          ),
+          candidate.year,
+          candidate.month + 1,
+          candidate.day,
+          candidate.hour,
+          candidate.minute,
+          candidate.second,
+        ),
         RecurrenceRule.none => candidate,
       };
     }

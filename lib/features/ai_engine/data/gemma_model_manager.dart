@@ -118,14 +118,10 @@ class GemmaModelManager {
       );
     }
 
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.any,
-      allowMultiple: false,
-      withData: false,
-    );
-    if (result == null || result.files.isEmpty) return null;
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty) return null;
 
-    final picked = result.files.first;
+    final picked = files.first;
     final sourcePath = picked.path;
     if (sourcePath == null) return null;
 
@@ -167,6 +163,9 @@ class GemmaModelManager {
         'On-device Gemma 4 E2B model downloads require Android or iOS.',
       );
     }
+    if (url.scheme != 'https' || url.host.isEmpty) {
+      throw ArgumentError.value(url, 'url', 'A valid HTTPS URL is required.');
+    }
 
     final modelsDir = await _modelsDirectory();
     final sanitizedName = p.basename(fileName).isEmpty
@@ -177,6 +176,7 @@ class GemmaModelManager {
 
     final client = http.Client();
     IOSink? sink;
+    var downloadCompleted = false;
     try {
       final request = http.Request('GET', url);
       final response = await client.send(request);
@@ -212,6 +212,7 @@ class GemmaModelManager {
         await finalFile.delete();
       }
       await tempFile.rename(targetPath);
+      downloadCompleted = true;
 
       yield ModelDownloadProgress(
         bytesReceived: received,
@@ -219,14 +220,14 @@ class GemmaModelManager {
         isCompleted: true,
         savedPath: targetPath,
       );
-    } catch (_) {
-      await sink?.close();
-      final partial = File(tempPath);
-      if (await partial.exists()) {
-        await partial.delete();
-      }
-      rethrow;
     } finally {
+      await sink?.close();
+      if (!downloadCompleted) {
+        final partial = File(tempPath);
+        if (await partial.exists()) {
+          await partial.delete();
+        }
+      }
       client.close();
     }
   }

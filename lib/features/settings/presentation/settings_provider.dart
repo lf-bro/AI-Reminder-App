@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 
 import '../../../core/storage/secure_storage_service.dart';
 import '../data/settings_repository.dart';
@@ -31,7 +32,7 @@ class SettingsNotifier extends StateNotifier<AsyncValue<AppSettings>> {
   }
 
   Future<void> updateSettings(AppSettings Function(AppSettings current) transform) async {
-    final current = state.valueOrNull ?? AppSettings.defaults();
+    final current = state.value ?? AppSettings.defaults();
     final next = transform(current);
     state = AsyncValue.data(next);
     await _repository.save(next);
@@ -87,6 +88,10 @@ class SettingsNotifier extends StateNotifier<AsyncValue<AppSettings>> {
 
   Future<void> setLiteRtBackend(LiteRtBackend backend) async {
     await updateSettings((s) => s.copyWith(liteRtBackend: backend));
+  }
+
+  Future<void> completeAiSetup() async {
+    await updateSettings((s) => s.copyWith(aiSetupCompleted: true));
   }
 
   Future<String?> readGeminiApiKey() => _repository.getGeminiApiKey();

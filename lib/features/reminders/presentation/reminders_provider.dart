@@ -8,20 +8,18 @@ final reminderRepositoryProvider = Provider<ReminderRepository>(
   (ref) => ReminderRepository(),
 );
 
-class RemindersNotifier extends StateNotifier<AsyncValue<List<ReminderItem>>> {
-  RemindersNotifier(this._repository) : super(const AsyncValue.loading()) {
-    refresh();
+class RemindersNotifier extends AsyncNotifier<List<ReminderItem>> {
+  ReminderRepository get _repository => ref.read(reminderRepositoryProvider);
+
+  @override
+  Future<List<ReminderItem>> build() {
+    // Initial load. The state is AsyncLoading until this completes.
+    return ref.watch(reminderRepositoryProvider).fetchAll();
   }
 
-  final ReminderRepository _repository;
-
   Future<void> refresh() async {
-    try {
-      final items = await _repository.fetchAll();
-      state = AsyncValue.data(items);
-    } catch (e, st) {
-      state = AsyncValue.error(e, st);
-    }
+    // Keeps the old data visible while reloading and catches errors for you.
+    state = await AsyncValue.guard(_repository.fetchAll);
   }
 
   Future<ReminderItem> createFromIntent({
@@ -53,6 +51,6 @@ class RemindersNotifier extends StateNotifier<AsyncValue<List<ReminderItem>>> {
 }
 
 final remindersProvider =
-    StateNotifierProvider<RemindersNotifier, AsyncValue<List<ReminderItem>>>(
-  (ref) => RemindersNotifier(ref.watch(reminderRepositoryProvider)),
-);
+    AsyncNotifierProvider<RemindersNotifier, List<ReminderItem>>(
+      RemindersNotifier.new,
+    );

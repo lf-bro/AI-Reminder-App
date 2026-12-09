@@ -36,7 +36,10 @@ class _VoiceOrbState extends State<VoiceOrb> with TickerProviderStateMixin {
     _ambientController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2800),
-    )..repeat();
+    );
+    if (_shouldAnimate(widget.phase)) {
+      _ambientController.repeat();
+    }
 
     _burstController = AnimationController(
       vsync: this,
@@ -48,11 +51,23 @@ class _VoiceOrbState extends State<VoiceOrb> with TickerProviderStateMixin {
   void didUpdateWidget(covariant VoiceOrb oldWidget) {
     super.didUpdateWidget(oldWidget);
     _smoothedSound = (_smoothedSound * 0.65) + (widget.soundLevel * 0.35);
+    if (_shouldAnimate(widget.phase)) {
+      if (!_ambientController.isAnimating) {
+        _ambientController.repeat();
+      }
+    } else {
+      _ambientController.stop();
+    }
     if (widget.phase == VoiceAssistantPhase.wakeTriggered &&
         oldWidget.phase != VoiceAssistantPhase.wakeTriggered) {
       _burstController.forward(from: 0.0);
     }
   }
+
+  bool _shouldAnimate(VoiceAssistantPhase phase) =>
+      phase != VoiceAssistantPhase.idle &&
+      phase != VoiceAssistantPhase.passiveListening &&
+      phase != VoiceAssistantPhase.error;
 
   @override
   void dispose() {

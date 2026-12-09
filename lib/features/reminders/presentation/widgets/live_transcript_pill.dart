@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/theme/app_theme.dart';
@@ -25,98 +27,100 @@ class LiveTranscriptPill extends StatelessWidget {
         pipelineState.errorMessage != null &&
         pipelineState.errorMessage!.isNotEmpty;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          decoration: BoxDecoration(
-            color: AppTheme.glassFill,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: hasError
-                  ? AppTheme.coral.withValues(alpha: 0.45)
-                  : AppTheme.glassBorder,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  _PhaseBadge(phase: pipelineState.phase),
-                  const Spacer(),
-                  if (intentResult != null)
-                    _IntentBadge(intent: intentResult.intent),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (hasError)
-                Text(
-                  pipelineState.errorMessage!,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(color: AppTheme.coral),
-                )
-              else if (hasTranscript)
-                Text(
-                  '"${pipelineState.liveTranscript}"',
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: AppTheme.textPrimary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                )
-              else
-                Text(
-                  'Say "$wakePhrase" followed by a note or reminder — e.g. "Remind me to send the mockup tomorrow at 10:30 AM."',
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              if (intentResult != null && !hasError) ...[
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.electricCyan.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: AppTheme.electricCyan.withValues(alpha: 0.22),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 16,
-                        color: AppTheme.electricCyan,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          intentResult.spokenConfirmation,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                color: AppTheme.textPrimary,
-                                fontSize: 13,
-                              ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
+    final content = AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      decoration: BoxDecoration(
+        color: AppTheme.glassFill,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: hasError
+              ? AppTheme.coral.withValues(alpha: 0.45)
+              : AppTheme.glassBorder,
         ),
       ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              _PhaseBadge(phase: pipelineState.phase),
+              const Spacer(),
+              if (intentResult != null)
+                _IntentBadge(intent: intentResult.intent),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (hasError)
+            Text(
+              pipelineState.errorMessage!,
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: AppTheme.coral),
+            )
+          else if (hasTranscript)
+            Text(
+              '"${pipelineState.liveTranscript}"',
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                color: AppTheme.textPrimary,
+                fontWeight: FontWeight.w500,
+              ),
+            )
+          else
+            Text(
+              'Say "$wakePhrase" followed by a note or reminder — e.g. "Remind me to send the mockup tomorrow at 10:30 AM."',
+              style: Theme.of(
+                context,
+              ).textTheme.bodyMedium?.copyWith(color: AppTheme.textSecondary),
+            ),
+          if (intentResult != null && !hasError) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppTheme.electricCyan.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppTheme.electricCyan.withValues(alpha: 0.22),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.auto_awesome_rounded,
+                    size: 16,
+                    color: AppTheme.electricCyan,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      intentResult.spokenConfirmation,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: AppTheme.textPrimary,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+    final useBackdropBlur =
+        kIsWeb || defaultTargetPlatform != TargetPlatform.android;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: useBackdropBlur
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: content,
+            )
+          : content,
     );
   }
 }

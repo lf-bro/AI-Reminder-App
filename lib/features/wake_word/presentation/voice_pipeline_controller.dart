@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,8 +27,8 @@ import 'voice_pipeline_state.dart';
 
 final voicePipelineProvider =
     StateNotifierProvider<VoicePipelineController, VoicePipelineState>(
-  (ref) => VoicePipelineController(ref),
-);
+      (ref) => VoicePipelineController(ref),
+    );
 
 /// Finite State Machine orchestrating the zero-touch hands-free pipeline:
 /// Passive Wake Loop -> Wake Trigger (Chime) -> Active STT -> AI Intent Engine ->
@@ -43,6 +44,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   }
 
   static const String _announcedPrefsKey = 'nova_announced_reminders_v1';
+  static const int _maxPassiveClientRetries = 5;
 
   final Ref _ref;
   late final ChimePlayer _chimePlayer;
@@ -54,6 +56,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
   bool _disposed = false;
   bool _isCancellingSpeech = false;
   bool _isNarratingDueReminder = false;
+  int _passiveClientErrorRetries = 0;
   int _sessionEpoch = 0;
   String _activeCapturedText = '';
 
@@ -70,7 +73,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   AppSettings get _settings =>
-      _ref.read(settingsProvider).valueOrNull ?? AppSettings.defaults();
+      _ref.read(settingsProvider).value ?? AppSettings.defaults();
 
   double get _effectiveTtsRate => kIsWeb
       ? (_settings.ttsSpeechRate * 2.0).clamp(0.7, 1.8)
@@ -78,8 +81,8 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
   void _bindListeners() {
     _ref.listen<AsyncValue<AppSettings>>(settingsProvider, (prev, next) {
-      final prevSettings = prev?.valueOrNull;
-      final nextSettings = next.valueOrNull;
+      final prevSettings = prev?.value;
+      final nextSettings = next.value;
       if (nextSettings == null) return;
 
       _updateEngineLabel(nextSettings);
@@ -98,27 +101,31 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
           unawaited(pauseHandsFreeMode());
         }
       }
+
+      if (prevSettings != null &&
+          prevSettings.foregroundServiceEnabled !=
+              nextSettings.foregroundServiceEnabled) {
+        unawaited(_syncForegroundService(nextSettings));
+      }
     });
 
-    _ref.listen<AsyncValue<List<ReminderItem>>>(remindersProvider, (
-      _,
-      next,
-    ) {
-      final items = next.valueOrNull;
+    _ref.listen<AsyncValue<List<ReminderItem>>>(remindersProvider, (_, next) {
+      final items = next.value;
       if (items != null) {
         _scheduleNextDueTimer(items);
         unawaited(_checkDueReminders(items));
       }
     });
 
-    _notificationTapSub =
-        NotificationService.instance.onNotificationTap.listen((reminderId) {
-      final items = _ref.read(remindersProvider).valueOrNull ?? const [];
-      final match = items.where((r) => r.id == reminderId).firstOrNull;
-      if (match != null) {
-        unawaited(narrateReminderNow(match));
-      }
-    });
+    _notificationTapSub = NotificationService.instance.onNotificationTap.listen(
+      (reminderId) {
+        final items = _ref.read(remindersProvider).value ?? const [];
+        final match = items.where((r) => r.id == reminderId).firstOrNull;
+        if (match != null) {
+          unawaited(narrateReminderNow(match));
+        }
+      },
+    );
 
     ForegroundVoiceService.instance.addDataCallback(_onForegroundServiceEvent);
   }
@@ -144,17 +151,14 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     await _loadAnnouncedKeys();
     await _initTts();
 
-    _duePollTimer = Timer.periodic(
-      const Duration(seconds: 4),
-      (_) {
-        final items = _ref.read(remindersProvider).valueOrNull;
-        if (items != null) {
-          unawaited(_checkDueReminders(items));
-        }
-      },
-    );
+    _duePollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      final items = _ref.read(remindersProvider).value;
+      if (items != null) {
+        unawaited(_checkDueReminders(items));
+      }
+    });
 
-    final initialItems = _ref.read(remindersProvider).valueOrNull;
+    final initialItems = _ref.read(remindersProvider).value;
     if (initialItems != null) {
       _scheduleNextDueTimer(initialItems);
       unawaited(_checkDueReminders(initialItems));
@@ -183,6 +187,8 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
     state = state.copyWith(
       micPermissionGranted: micStatus.isGranted,
+      micPermissionNeedsSettings:
+          micStatus.isPermanentlyDenied || micStatus.isRestricted,
       foregroundServiceRunning: fgRunning,
     );
 
@@ -206,8 +212,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final list = _announcedKeys.toList();
-      final trimmed =
-          list.length > 200 ? list.sublist(list.length - 200) : list;
+      final trimmed = list.length > 200
+          ? list.sublist(list.length - 200)
+          : list;
       await prefs.setStringList(_announcedPrefsKey, trimmed);
     } catch (_) {
       // Non-fatal
@@ -243,10 +250,13 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       final maxSeconds = math.max(8, (trimmed.length / 7).ceil() + 5);
       await _tts
           .speak(trimmed)
-          .timeout(Duration(seconds: maxSeconds), onTimeout: () async {
-        await _tts.stop();
-        return 0;
-      });
+          .timeout(
+            Duration(seconds: maxSeconds),
+            onTimeout: () async {
+              await _tts.stop();
+              return 0;
+            },
+          );
     } catch (e) {
       debugPrint('TTS speak error: $e');
       try {
@@ -284,7 +294,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     final target = nextItem;
     _dueExactTimer = Timer(delay + const Duration(milliseconds: 250), () {
       if (_disposed) return;
-      final latest = _ref.read(remindersProvider).valueOrNull ?? [target];
+      final latest = _ref.read(remindersProvider).value ?? [target];
       unawaited(_checkDueReminders(latest));
     });
   }
@@ -334,7 +344,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     } finally {
       _isNarratingDueReminder = false;
       if (!_disposed) {
-        final items = _ref.read(remindersProvider).valueOrNull;
+        final items = _ref.read(remindersProvider).value;
         if (items != null) _scheduleNextDueTimer(items);
         await _resumePostAction();
       }
@@ -389,9 +399,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
         item.recurrence,
         DateTime.now(),
       );
-      await _ref.read(remindersProvider.notifier).restoreItem(
-            item.copyWith(reminderAt: nextTime),
-          );
+      await _ref
+          .read(remindersProvider.notifier)
+          .restoreItem(item.copyWith(reminderAt: nextTime));
     }
 
     state = state.copyWith(clearActiveDueReminder: true);
@@ -419,13 +429,13 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
         RecurrenceRule.daily => next.add(const Duration(days: 1)),
         RecurrenceRule.weekly => next.add(const Duration(days: 7)),
         RecurrenceRule.monthly => DateTime(
-            next.year,
-            next.month + 1,
-            next.day,
-            next.hour,
-            next.minute,
-            next.second,
-          ),
+          next.year,
+          next.month + 1,
+          next.day,
+          next.hour,
+          next.minute,
+          next.second,
+        ),
         RecurrenceRule.none => next,
       };
     }
@@ -438,20 +448,41 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       return true;
     }
 
-    final micResult = await Permission.microphone.request();
+    var micResult = await Permission.microphone.status;
+    if (micResult.isDenied) {
+      micResult = await Permission.microphone.request();
+    }
     await NotificationService.instance.requestPermissions();
 
     final granted = micResult.isGranted;
-    state = state.copyWith(micPermissionGranted: granted);
+    final needsSettings =
+        micResult.isPermanentlyDenied || micResult.isRestricted;
+    state = state.copyWith(
+      micPermissionGranted: granted,
+      micPermissionNeedsSettings: needsSettings,
+    );
     if (!granted) {
       state = state.copyWith(
         phase: VoiceAssistantPhase.error,
-        statusMessage: 'Microphone permission required for voice commands',
-        errorMessage:
-            'Microphone access was denied. Enable it in system settings to use hands-free mode.',
+        statusMessage: needsSettings
+            ? 'Microphone blocked · Allow access in app settings'
+            : 'Microphone permission required for voice commands',
+        errorMessage: needsSettings
+            ? 'Microphone access is blocked. Allow it in app settings, then try again.'
+            : 'Microphone access was denied. Allow it to use voice commands.',
       );
     }
     return granted;
+  }
+
+  Future<void> openMicrophoneSettings() async {
+    final opened = await openAppSettings();
+    if (!opened && !_disposed) {
+      state = state.copyWith(
+        statusMessage: 'Unable to open app settings',
+        errorMessage: 'Open this app’s settings and allow microphone access.',
+      );
+    }
   }
 
   Future<bool> _ensureSpeechInitialized() async {
@@ -520,6 +551,23 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     await _startPassiveLoop();
   }
 
+  Future<void> _syncForegroundService(AppSettings settings) async {
+    if (!_isAndroid) return;
+
+    final service = ForegroundVoiceService.instance;
+    if (settings.foregroundServiceEnabled && settings.alwaysOnWakeEnabled) {
+      final started = await service.start(wakePhrase: settings.wakePhrase);
+      if (!_disposed) {
+        state = state.copyWith(foregroundServiceRunning: started);
+      }
+    } else {
+      await service.stop();
+      if (!_disposed) {
+        state = state.copyWith(foregroundServiceRunning: false);
+      }
+    }
+  }
+
   /// Pauses wake-word listening and stops the foreground service.
   Future<void> pauseHandsFreeMode() async {
     _sessionEpoch++;
@@ -574,10 +622,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     _activeSilenceTimer?.cancel();
     await _safeCancelSpeech();
 
-    state = state.copyWith(
-      liveTranscript: trimmed,
-      clearErrorMessage: true,
-    );
+    state = state.copyWith(liveTranscript: trimmed, clearErrorMessage: true);
     await _processTranscript(trimmed);
   }
 
@@ -687,6 +732,7 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
 
     final words = result.recognizedWords.trim();
     if (words.isEmpty) return;
+    _passiveClientErrorRetries = 0;
 
     final match = WakeWordDetector.match(
       transcript: words,
@@ -862,11 +908,9 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
       switch (result.intent) {
         case AIIntentType.createNoteWithReminder:
         case AIIntentType.createNoteOnly:
-          final created =
-              await _ref.read(remindersProvider.notifier).createFromIntent(
-                    result: result,
-                    rawTranscript: transcript,
-                  );
+          final created = await _ref
+              .read(remindersProvider.notifier)
+              .createFromIntent(result: result, rawTranscript: transcript);
           // If the parsed due time is already within the past 2s (e.g. "now"),
           // mark it announced so it doesn't immediately double-speak right after
           // the confirmation sentence.
@@ -1013,8 +1057,42 @@ class VoicePipelineController extends StateNotifier<VoicePipelineState> {
     }
 
     if (state.phase == VoiceAssistantPhase.passiveListening) {
-      final delay = error.permanent ? 1200 : 400;
-      _schedulePassiveRestart(currentEpoch, delayMs: delay);
+      if (msg.contains('error_no_match') ||
+          msg.contains('error_speech_timeout')) {
+        _passiveClientErrorRetries = 0;
+        _schedulePassiveRestart(currentEpoch, delayMs: 350);
+        return;
+      }
+
+      if (msg.contains('error_client')) {
+        _passiveClientErrorRetries++;
+        if (_passiveClientErrorRetries >= _maxPassiveClientRetries) {
+          _restartTimer?.cancel();
+          state = state.copyWith(
+            phase: VoiceAssistantPhase.error,
+            soundLevel: 0.0,
+            statusMessage: 'Speech service unavailable',
+            errorMessage: error.errorMsg,
+          );
+          return;
+        }
+
+        final delayMs = 500 * (1 << (_passiveClientErrorRetries - 1));
+        _schedulePassiveRestart(currentEpoch, delayMs: delayMs);
+        return;
+      }
+
+      if (error.permanent) {
+        _restartTimer?.cancel();
+        state = state.copyWith(
+          phase: VoiceAssistantPhase.error,
+          soundLevel: 0.0,
+          statusMessage: 'Speech recognition stopped',
+          errorMessage: error.errorMsg,
+        );
+        return;
+      }
+      _schedulePassiveRestart(currentEpoch, delayMs: 1500);
       return;
     }
 

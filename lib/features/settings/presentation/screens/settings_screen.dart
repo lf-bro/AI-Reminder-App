@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +12,7 @@ import '../../../ai_engine/data/gemma_model_manager.dart';
 import '../../../ai_engine/presentation/ai_engine_provider.dart';
 import '../../../wake_word/presentation/voice_pipeline_controller.dart';
 import '../../domain/app_settings.dart';
+import '../widgets/ai_setup_dialog.dart';
 import '../settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -20,6 +23,144 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  @override
+  Widget build(BuildContext context) {
+    final settingsAsync = ref.watch(settingsProvider);
+    return Scaffold(
+      backgroundColor: AppTheme.obsidianBg,
+      appBar: AppBar(title: const Text('Settings')),
+      body: settingsAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text('Could not load settings: $error'),
+          ),
+        ),
+        data: (settings) => ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          children: [
+            const _SectionLabel(title: 'AI ASSISTANT'),
+            const SizedBox(height: 10),
+            _GlassCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        settings.engineMode == AIEngineMode.cloudGemini
+                            ? Icons.cloud_outlined
+                            : Icons.memory_rounded,
+                        color: settings.engineMode == AIEngineMode.cloudGemini
+                            ? AppTheme.electricCyan
+                            : AppTheme.neuralViolet,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              settings.engineMode == AIEngineMode.cloudGemini
+                                  ? 'Gemini'
+                                  : 'On-device Gemma',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _assistantStatus(settings),
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => showDialog<bool>(
+                        context: context,
+                        builder: (_) => AISetupDialog(
+                          initialMode: settings.engineMode,
+                        ),
+                      ),
+                      icon: const Icon(Icons.tune_rounded),
+                      label: const Text('Choose AI assistant'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+            const _SectionLabel(title: 'VOICE'),
+            const SizedBox(height: 10),
+            _GlassCard(
+              child: Material(
+                color: Colors.transparent,
+                child: SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  value: settings.alwaysOnWakeEnabled,
+                  activeThumbColor: AppTheme.electricCyan,
+                  title: const Text('Hands-free listening'),
+                  subtitle: const Text(
+                    'Listen for your wake phrase while the app is open.',
+                  ),
+                  onChanged: (enabled) => ref
+                      .read(settingsProvider.notifier)
+                      .setAlwaysOnWake(enabled),
+                ),
+              ),
+            ),
+            const SizedBox(height: 22),
+            _GlassCard(
+              child: Material(
+                color: Colors.transparent,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Additional settings'),
+                  subtitle: const Text(
+                    'Wake phrase, model options, voice tuning and diagnostics',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AdditionalSettingsScreen(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _assistantStatus(AppSettings settings) {
+    return switch (settings.engineMode) {
+      AIEngineMode.cloudGemini => settings.hasGeminiApiKey
+          ? 'Ready · API key saved securely'
+          : 'Needs a Gemini API key',
+      AIEngineMode.onDeviceGemma => settings.gemmaModelPath != null
+          ? 'Gemma model installed'
+          : 'Gemma model needs to be downloaded',
+    };
+  }
+}
+
+class AdditionalSettingsScreen extends ConsumerStatefulWidget {
+  const AdditionalSettingsScreen({super.key});
+
+  @override
+  ConsumerState<AdditionalSettingsScreen> createState() =>
+      _AdditionalSettingsScreenState();
+}
+
+class _AdditionalSettingsScreenState
+    extends ConsumerState<AdditionalSettingsScreen> {
   final TextEditingController _apiKeyController = TextEditingController();
   final TextEditingController _wakePhraseController = TextEditingController();
   final TextEditingController _downloadUrlController = TextEditingController();
@@ -39,8 +180,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _loadInitialFields() async {
     final notifier = ref.read(settingsProvider.notifier);
     final key = await notifier.readGeminiApiKey();
-    final settings =
-        ref.read(settingsProvider).valueOrNull ?? AppSettings.defaults();
+    final settings = ref.read(settingsProvider).value ?? AppSettings.defaults();
     if (!mounted) return;
     setState(() {
       _apiKeyController.text = key ?? '';
@@ -60,12 +200,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final settings =
-        ref.watch(settingsProvider).valueOrNull ?? AppSettings.defaults();
+        ref.watch(settingsProvider).value ?? AppSettings.defaults();
     final notifier = ref.read(settingsProvider.notifier);
 
     return Scaffold(
       backgroundColor: AppTheme.obsidianBg,
-      appBar: AppBar(title: const Text('AI Engine & Voice Hub')),
+      appBar: AppBar(title: const Text('Additional Settings')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
         children: [
@@ -248,28 +388,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: settings.alwaysOnWakeEnabled,
-                  activeThumbColor: AppTheme.electricCyan,
-                  title: const Text('Always-On Wake Word Listener'),
-                  subtitle: Text(
-                    'Continuously listen for "${settings.wakePhrase}" hands-free.',
-                    style: Theme.of(context).textTheme.bodyMedium,
+                Material(
+                  color: Colors.transparent,
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: settings.alwaysOnWakeEnabled,
+                    activeThumbColor: AppTheme.electricCyan,
+                    title: const Text('Always-On Wake Word Listener'),
+                    subtitle: Text(
+                      'Continuously listen for "${settings.wakePhrase}" hands-free.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    onChanged: (val) => notifier.setAlwaysOnWake(val),
                   ),
-                  onChanged: (val) => notifier.setAlwaysOnWake(val),
                 ),
                 const Divider(color: AppTheme.glassBorder),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: settings.foregroundServiceEnabled,
-                  activeThumbColor: AppTheme.electricCyan,
-                  title: const Text('Android Foreground Service + Wake Lock'),
-                  subtitle: Text(
-                    'Prevents OS Doze mode from suspending the mic listener.',
-                    style: Theme.of(context).textTheme.bodyMedium,
+                Material(
+                  color: Colors.transparent,
+                  child: SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: settings.foregroundServiceEnabled,
+                    activeThumbColor: AppTheme.electricCyan,
+                    title: const Text('Android Foreground Service + Wake Lock'),
+                    subtitle: Text(
+                      'Prevents OS Doze mode from suspending the mic listener.',
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    onChanged: (val) => notifier.setForegroundService(val),
                   ),
-                  onChanged: (val) => notifier.setForegroundService(val),
                 ),
                 const SizedBox(height: 12),
                 Text(
@@ -689,7 +835,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _startModelDownload(SettingsNotifier notifier) async {
     final uri = Uri.tryParse(_downloadUrlController.text.trim());
-    if (uri == null || !uri.hasScheme) {
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Enter a valid HTTPS model URL.')),
       );
@@ -788,20 +934,24 @@ class _GlassCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final card = Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppTheme.glassFill,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.glassBorder),
+      ),
+      child: child,
+    );
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: AppTheme.glassFill,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppTheme.glassBorder),
-          ),
-          child: child,
-        ),
-      ),
+      child: defaultTargetPlatform == TargetPlatform.android
+          ? card
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: card,
+            ),
     );
   }
 }
